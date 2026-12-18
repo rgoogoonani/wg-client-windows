@@ -1,0 +1,168 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+// Split tunnel modes.
+const (
+	SplitOff     = "off"     // every app uses the VPN (or what the config routes)
+	SplitInclude = "include" // only the selected apps use the VPN
+	SplitExclude = "exclude" // every app except the selected ones uses the VPN
+)
+
+// AppRule selects an application for split tunnelling.
+type AppRule struct {
+	// Kind is "exe" (full path of a program), "folder" (every program inside
+	// a folder, e.g. a game library) or "name" (an executable file name).
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+	// Label is a friendly name shown in the UI.
+	Label string `json:"label,omitempty"`
+	// Preset groups rules added from a preset ("games", "discord", ...).
+	Preset string `json:"preset,omitempty"`
+}
+
+// SplitTunnel configures per-application routing.
+type SplitTunnel struct {
+	Mode string    `json:"mode"`
+	Apps []AppRule `json:"apps"`
+	// BypassIranDomains resolves and routes .ir domains outside the VPN.
+	BypassIranDomains bool `json:"bypassIranDomains"`
+}
+
+// Settings are the user's preferences. Defaults are chosen so that a user who
+// never opens the settings page gets a safe, working setup.
+type Settings struct {
+	Language       string      `json:"language"` // "fa" or "en"
+	Theme          string      `json:"theme"`    // "dark", "light" or "system"
+	AutoConnect    bool        `json:"autoConnect"`
+	LastProfileID  string      `json:"lastProfileId,omitempty"`
+	KillSwitch     bool        `json:"killSwitch"`
+	AutoReconnect  bool        `json:"autoReconnect"`
+	CustomDNS      []string    `json:"customDns,omitempty"`
+	UseCustomDNS   bool        `json:"useCustomDns"`
+	BlockIPv6      bool        `json:"blockIpv6"`
+	Split          SplitTunnel `json:"split"`
+	Notifications  bool        `json:"notifications"`
+	CheckUpdates   bool        `json:"checkUpdates"`
+	AllowLAN       bool        `json:"allowLan"`
+	MTUOverride    int         `json:"mtuOverride,omitempty"`
+	OnboardingDone bool        `json:"onboardingDone"`
+}
+
+// DefaultSettings returns the initial settings.
+func DefaultSettings() Settings {
+	return Settings{
+		Language:      "fa",
+		Theme:         "dark",
+		AutoReconnect: true,
+		KillSwitch:    false,
+		BlockIPv6:     true,
+		AllowLAN:      true,
+		Notifications: true,
+		CheckUpdates:  true,
+		CustomDNS:     []string{"1.1.1.1", "8.8.8.8"},
+		Split:         SplitTunnel{Mode: SplitOff, BypassIranDomains: true},
+	}
+}
+
+// Normalize fixes invalid values in place.
+func (s *Settings) Normalize() {
+	if s.Language != "en" {
+		s.Language = "fa"
+	}
+	switch s.Theme {
+	case "dark", "light", "system":
+	default:
+		s.Theme = "dark"
+	}
+	switch s.Split.Mode {
+	case SplitInclude, SplitExclude:
+	default:
+		s.Split.Mode = SplitOff
+	}
+	apps := s.Split.Apps[:0]
+	seen := map[string]bool{}
+	for _, a := range s.Split.Apps {
+		a.Value = strings.TrimSpace(a.Value)
+		switch a.Kind {
+		case "exe", "folder", "name":
+		default:
+			continue
+		}
+		k := a.Kind + "|" + strings.ToLower(a.Value)
+		if a.Value == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		apps = append(apps, a)
+	}
+	s.Split.Apps = apps
+	if s.MTUOverride != 0 && (s.MTUOverride < 576 || s.MTUOverride > 9000) {
+		s.MTUOverride = 0
+	}
+}
+
+// SettingsStore persists Settings as JSON.
+type SettingsStore struct {
+	path string
+	mu   sync.Mutex
+	cur  Settings
+}
+
+// OpenSettings loads settings from dir/settings.json.
+func OpenSettings(dir string) (*SettingsStore, error) {
+	ss := &SettingsStore{path: filepath.Join(dir, "settings.json"), cur: DefaultSettings()}
+	b, err := os.ReadFile(ss.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		s := DefaultSettings()
+		if json.Unmarshal(b, &s) == nil {
+			ss.cur = s
+		}
+	}
+	ss.cur.Normalize()
+	return ss, nil
+}
+
+// Get returns a copy of the current settings.
+func (ss *SettingsStore) Get() Settings {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	c := ss.cur
+	c.CustomDNS = append([]string(nil), ss.cur.CustomDNS...)
+	c.Split.Apps = append([]AppRule(nil), ss.cur.Split.Apps...)
+	return c
+}
+
+// Set replaces the settings.
+func (ss *SettingsStore) Set(s Settings) (Settings, error) {
+	s.Normalize()
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return Settings{}, err
+	}
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if err := WriteFileAtomic(ss.path, b, 0o600); err != nil {
+		return Settings{}, err
+	}
+	ss.cur = s
+	return s, nil
+}
+
+// Update applies fn to a copy of the settings and saves the result.
+func (ss *SettingsStore) Update(fn func(*Settings)) (Settings, error) {
+	s := ss.Get()
+	fn(&s)
+	return ss.Set(s)
+}

@@ -1,0 +1,12 @@
+/build/
+/dist/
+/frontend/node_modules/
+/frontend/dist/
+/frontend/test-results/
+/frontend/playwright-report/
+*.exe
+*.syso
+*.test
+*.out
+/.task/
+/tmp/
