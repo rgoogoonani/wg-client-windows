@@ -15,6 +15,7 @@ package winnet
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/netip"
 	"sort"
 	"sync"
@@ -94,7 +95,7 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 		err = luid.SetIPAddressesForFamily(family, addrs)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("setting addresses: %w", err)
 	}
 
 	seen := map[netip.Prefix]bool{}
@@ -115,12 +116,12 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 		}
 	}
 	if err := luid.SetRoutesForFamily(family, routes); err != nil {
-		return err
+		return fmt.Errorf("setting routes: %w", err)
 	}
 
 	ipif, err := luid.IPInterface(family)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading the interface: %w", err)
 	}
 	if spec.MTU > 0 {
 		ipif.NLMTU = uint32(spec.MTU)
@@ -134,7 +135,7 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 		ipif.RouterDiscoveryBehavior = winipcfg.RouterDiscoveryDisabled
 	}
 	if err := ipif.Set(); err != nil {
-		return err
+		return fmt.Errorf("setting the interface metric and MTU: %w", err)
 	}
 	var dns []netip.Addr
 	for _, d := range spec.DNS {
@@ -142,7 +143,10 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 			dns = append(dns, d)
 		}
 	}
-	return luid.SetDNS(family, dns, spec.DNSSearch)
+	if err := luid.SetDNS(family, dns, spec.DNSSearch); err != nil {
+		return fmt.Errorf("setting DNS: %w", err)
+	}
+	return nil
 }
 
 // Flush removes everything we configured from an interface.
