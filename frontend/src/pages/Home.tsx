@@ -175,10 +175,16 @@ function ModeCard() {
   };
   const gameApps = g.apps ?? [];
   const addApp = (r: AppRule) => {
-    const exe = baseName(r.value).toLowerCase();
-    // A program the game list knows also picks that game's servers.
-    const known = games?.games.find((x) => x.processes?.windows?.some((p) => p.toLowerCase() === exe));
-    apply("gaming", { ...g, apps: [...gameApps, r], ...(known ? { gameId: known.id, regionId: known.id === g.gameId ? g.regionId : "" } : {}) });
+    const apps = [...gameApps, r];
+    const gameOf = (rule: AppRule) => {
+      const exe = baseName(rule.value).toLowerCase();
+      return games?.games.find((x) => x.processes?.windows?.some((p) => p.toLowerCase() === exe));
+    };
+    // A program the game list knows also picks that game's servers for the
+    // ping test, unless the current test game is still among the picks.
+    const known = gameOf(r);
+    const keep = apps.some((x) => gameOf(x)?.id === g.gameId);
+    apply("gaming", { ...g, apps, ...(known && !keep ? { gameId: known.id, regionId: "" } : {}) });
   };
   const removeApp = (r: AppRule) => apply("gaming", { ...g, apps: gameApps.filter((x) => ruleKey(x) !== ruleKey(r)) });
   return (
