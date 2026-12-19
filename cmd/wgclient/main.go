@@ -12,6 +12,9 @@ import (
 
 func main() {
 	if len(os.Args) > 1 {
+		if a := os.Args[1]; a != "/minimized" && a != "/service" && a != "--service" {
+			attachConsole()
+		}
 		switch os.Args[1] {
 		case "/service", "--service":
 			exit(runService())

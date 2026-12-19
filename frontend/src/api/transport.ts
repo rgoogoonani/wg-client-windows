@@ -21,7 +21,7 @@ export const inWails =
   typeof window !== "undefined" &&
   (window.location.hostname === "wails.localhost" || window.location.protocol === "wails:");
 
-const BRIDGE = "github.com/rgoogoonani/wg-client-windows/internal/ui.Bridge.Call";
+const BRIDGE = "github.com/rgoogoonani/wg-client-windows/internal/ui.Frontend.Call";
 
 type Runtime = typeof import("@wailsio/runtime");
 let runtime: Promise<Runtime> | null = null;
