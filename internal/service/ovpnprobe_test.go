@@ -69,6 +69,11 @@ func (r *probeRecorder) start(t *testing.T, wgText string) func(ctx context.Cont
 		if err != nil {
 			return nil, err
 		}
+		// OpenVPN reports "up" once the server answered.
+		if err := warmUp(ctx, nt); err != nil {
+			nt.Close()
+			return nil, err
+		}
 		r.mu.Lock()
 		r.started++
 		r.open++
