@@ -1,0 +1,402 @@
+package split
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	"gvisor.dev/gvisor/pkg/buffer"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"gvisor.dev/gvisor/pkg/waiter"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/stats"
+)
+
+// Dialer opens outbound connections ("tcp" or "udp").
+type Dialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+// Owner finds the program that owns a local socket of the capture adapter.
+type Owner interface {
+	Lookup(network string, local netip.AddrPort) (App, bool)
+}
+
+// Options configure an Engine.
+type Options struct {
+	// Device is the capture adapter.
+	Device tun.Device
+	MTU    int
+	// DNSAddr is the resolver address given to the capture adapter; queries
+	// to it are answered by the engine.
+	DNSAddr netip.Addr
+	VPN     Dialer
+	Direct  Dialer
+	Owner   Owner
+	Rules   *Rules
+	DNS     DNSConfig
+	Logf    func(string, ...any)
+}
+
+// Engine is a running split tunnel.
+type Engine struct {
+	opts    Options
+	stack   *stack.Stack
+	ep      *channel.Endpoint
+	rules   atomic.Pointer[Rules]
+	learned DomainSet
+	dns     *dnsProxy
+
+	mu   sync.Mutex
+	apps map[string]*appCounter
+
+	flows  atomic.Int64
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	closed atomic.Bool
+}
+
+type appCounter struct {
+	rx, tx atomic.Uint64
+}
+
+const nicID = 1
+
+// devOffset is the headroom kept in front of packets for the device (Linux
+// TUN with offloads needs a virtio header).
+const devOffset = 16
+
+// Start creates the user space stack and begins forwarding.
+func Start(opts Options) (*Engine, error) {
+	if opts.Device == nil || opts.VPN == nil || opts.Direct == nil || opts.Rules == nil {
+		return nil, errors.New("split: missing options")
+	}
+	if opts.MTU <= 0 {
+		opts.MTU = 1420
+	}
+	if opts.Owner == nil {
+		opts.Owner = noOwner{}
+	}
+	if opts.Logf == nil {
+		opts.Logf = func(string, ...any) {}
+	}
+	s := stack.New(stack.Options{
+		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
+		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
+		HandleLocal:        false,
+	})
+	sack := tcpip.TCPSACKEnabled(true)
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	// The real endpoints live in the operating system; do not hold on to
+	// closed connections (a program may reuse the same port quickly).
+	tw := tcpip.TCPTimeWaitTimeoutOption(time.Second)
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &tw)
+	ep := channel.New(1024, uint32(opts.MTU), "")
+	if err := s.CreateNIC(nicID, ep); err != nil {
+		return nil, fmt.Errorf("split: create NIC: %v", err)
+	}
+	// Accept packets for every destination.
+	s.SetPromiscuousMode(nicID, true)
+	s.SetSpoofing(nicID, true)
+	s.SetRouteTable([]tcpip.Route{
+		{Destination: header.IPv4EmptySubnet, NIC: nicID},
+		{Destination: header.IPv6EmptySubnet, NIC: nicID},
+	})
+	e := &Engine{opts: opts, stack: s, ep: ep, apps: map[string]*appCounter{}}
+	e.rules.Store(opts.Rules)
+	e.dns = newDNSProxy(e, opts.DNS)
+
+	tcpFwd := tcp.NewForwarder(s, 0, 2048, e.handleTCP)
+	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpFwd.HandlePacket)
+	udpFwd := udp.NewForwarder(s, e.handleUDP)
+	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpFwd.HandlePacket)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+	e.wg.Add(2)
+	go e.readDevice()
+	go e.writeDevice(ctx)
+	return e, nil
+}
+
+// SetRules replaces the routing rules (new flows only).
+func (e *Engine) SetRules(r *Rules) { e.rules.Store(r) }
+
+// Close stops forwarding. The device is closed by the caller.
+func (e *Engine) Close() {
+	if e.closed.Swap(true) {
+		return
+	}
+	e.cancel()
+	e.stack.Close()
+	e.ep.Close()
+}
+
+// Wait waits for the packet pumps to finish (after the device is closed).
+func (e *Engine) Wait() { e.wg.Wait() }
+
+// Apps returns cumulative VPN usage per program.
+func (e *Engine) Apps() map[string]stats.Counter {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(map[string]stats.Counter, len(e.apps))
+	for k, v := range e.apps {
+		out[k] = stats.Counter{Rx: v.rx.Load(), Tx: v.tx.Load()}
+	}
+	return out
+}
+
+// Flows returns the number of open flows.
+func (e *Engine) Flows() int64 { return e.flows.Load() }
+
+func (e *Engine) counter(app App, known bool) *appCounter {
+	name := app.Name
+	if !known || name == "" {
+		name = "other"
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := e.apps[name]
+	if c == nil {
+		c = &appCounter{}
+		e.apps[name] = c
+	}
+	return c
+}
+
+func (e *Engine) readDevice() {
+	defer e.wg.Done()
+	batch := e.opts.Device.BatchSize()
+	bufs := make([][]byte, batch)
+	for i := range bufs {
+		bufs[i] = make([]byte, devOffset+65535)
+	}
+	sizes := make([]int, batch)
+	for {
+		n, err := e.opts.Device.Read(bufs, sizes, devOffset)
+		if err != nil {
+			if !e.closed.Load() && !errors.Is(err, tun.ErrTooManySegments) {
+				e.opts.Logf("split: capture adapter read: %v", err)
+			}
+			if errors.Is(err, tun.ErrTooManySegments) {
+				continue
+			}
+			return
+		}
+		for i := 0; i < n; i++ {
+			pkt := bufs[i][devOffset : devOffset+sizes[i]]
+			if len(pkt) == 0 || e.closed.Load() {
+				continue
+			}
+			pb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(pkt)})
+			switch pkt[0] >> 4 {
+			case 4:
+				e.ep.InjectInbound(header.IPv4ProtocolNumber, pb)
+			case 6:
+				e.ep.InjectInbound(header.IPv6ProtocolNumber, pb)
+			}
+			pb.DecRef()
+		}
+	}
+}
+
+func (e *Engine) writeDevice(ctx context.Context) {
+	defer e.wg.Done()
+	out := make([]byte, devOffset+65535)
+	buf := make([][]byte, 1)
+	for {
+		pkt := e.ep.ReadContext(ctx)
+		if pkt.IsNil() {
+			return
+		}
+		v := pkt.ToView()
+		pkt.DecRef()
+		n := copy(out[devOffset:], v.AsSlice())
+		v.Release()
+		buf[0] = out[:devOffset+n]
+		if _, err := e.opts.Device.Write(buf, devOffset); err != nil && !e.closed.Load() {
+			e.opts.Logf("split: capture adapter write: %v", err)
+		}
+	}
+}
+
+func addrOf(a tcpip.Address) netip.Addr {
+	ip, _ := netip.AddrFromSlice(a.AsSlice())
+	return ip.Unmap()
+}
+
+func (e *Engine) route(network string, src, dst netip.AddrPort) (Route, App, bool) {
+	app, known := e.opts.Owner.Lookup(network, src)
+	return e.rules.Load().Decide(app, known, dst.Addr(), &e.learned), app, known
+}
+
+func (e *Engine) dialer(r Route) Dialer {
+	if r == RouteDirect {
+		return e.opts.Direct
+	}
+	return e.opts.VPN
+}
+
+func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
+	id := r.ID()
+	src := netip.AddrPortFrom(addrOf(id.RemoteAddress), id.RemotePort)
+	dst := netip.AddrPortFrom(addrOf(id.LocalAddress), id.LocalPort)
+	go func() {
+		if dst.Addr() == e.opts.DNSAddr && dst.Port() == 53 {
+			var wq waiter.Queue
+			ep, err := r.CreateEndpoint(&wq)
+			if err != nil {
+				r.Complete(true)
+				return
+			}
+			r.Complete(false)
+			e.dns.serveTCP(gonet.NewTCPConn(&wq, ep))
+			return
+		}
+		route, app, known := e.route("tcp", src, dst)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		out, err := e.dialer(route).DialContext(ctx, "tcp", dst.String())
+		cancel()
+		if err != nil {
+			r.Complete(true)
+			return
+		}
+		var wq waiter.Queue
+		ep, terr := r.CreateEndpoint(&wq)
+		if terr != nil {
+			out.Close()
+			r.Complete(true)
+			return
+		}
+		r.Complete(false)
+		in := gonet.NewTCPConn(&wq, ep)
+		var c *appCounter
+		if route == RouteVPN {
+			c = e.counter(app, known)
+		}
+		e.flows.Add(1)
+		defer e.flows.Add(-1)
+		relayTCP(in, out, c)
+	}()
+}
+
+type closeWriter interface{ CloseWrite() error }
+
+// relayTCP copies both ways, propagating half-closes.
+func relayTCP(in *gonet.TCPConn, out net.Conn, c *appCounter) {
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		n, _ := io.Copy(out, in) // app -> internet
+		if c != nil {
+			c.tx.Add(uint64(n))
+		}
+		if cw, ok := out.(closeWriter); ok {
+			cw.CloseWrite()
+		} else {
+			out.Close()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		n, _ := io.Copy(in, out) // internet -> app
+		if c != nil {
+			c.rx.Add(uint64(n))
+		}
+		in.CloseWrite()
+	}()
+	wg.Wait()
+	in.Close()
+	out.Close()
+}
+
+// udpIdle closes UDP flows without traffic.
+var udpIdle = 2 * time.Minute
+
+func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
+	id := r.ID()
+	src := netip.AddrPortFrom(addrOf(id.RemoteAddress), id.RemotePort)
+	dst := netip.AddrPortFrom(addrOf(id.LocalAddress), id.LocalPort)
+	var wq waiter.Queue
+	ep, err := r.CreateEndpoint(&wq)
+	if err != nil {
+		return
+	}
+	in := gonet.NewUDPConn(e.stack, &wq, ep)
+	go func() {
+		if dst.Addr() == e.opts.DNSAddr && dst.Port() == 53 {
+			e.dns.serveUDP(in)
+			return
+		}
+		route, app, known := e.route("udp", src, dst)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		out, err := e.dialer(route).DialContext(ctx, "udp", dst.String())
+		cancel()
+		if err != nil {
+			in.Close()
+			return
+		}
+		var c *appCounter
+		if route == RouteVPN {
+			c = e.counter(app, known)
+		}
+		e.flows.Add(1)
+		defer e.flows.Add(-1)
+		relayUDP(in, out, c)
+	}()
+}
+
+func relayUDP(in, out net.Conn, c *appCounter) {
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	var once sync.Once
+	closeBoth := func() { once.Do(func() { in.Close(); out.Close() }) }
+	pump := func(from, to net.Conn, count *atomic.Uint64) {
+		defer closeBoth()
+		buf := make([]byte, 65535)
+		for {
+			_ = from.SetReadDeadline(time.Now().Add(udpIdle))
+			n, err := from.Read(buf)
+			if err != nil {
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() && time.Since(time.Unix(0, last.Load())) < udpIdle {
+					continue
+				}
+				return
+			}
+			last.Store(time.Now().UnixNano())
+			if _, err := to.Write(buf[:n]); err != nil {
+				return
+			}
+			if count != nil {
+				count.Add(uint64(n))
+			}
+		}
+	}
+	var tx, rx *atomic.Uint64
+	if c != nil {
+		tx, rx = &c.tx, &c.rx
+	}
+	go pump(in, out, tx)
+	pump(out, in, rx)
+}
+
+type noOwner struct{}
+
+func (noOwner) Lookup(string, netip.AddrPort) (App, bool) { return App{}, false }

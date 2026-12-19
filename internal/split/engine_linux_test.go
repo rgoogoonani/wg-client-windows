@@ -1,0 +1,262 @@
+//go:build linux
+
+package split
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/config"
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
+	"github.com/rgoogoonani/wg-client-windows/internal/testutil/awgserver"
+	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
+)
+
+// portOwner maps local ports of test sockets to program names.
+type portOwner struct {
+	mu    sync.Mutex
+	ports map[uint16]string
+}
+
+func (o *portOwner) Lookup(network string, local netip.AddrPort) (App, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	name, ok := o.ports[local.Port()]
+	if !ok {
+		return App{Name: "other.exe", Path: `C:\Other\other.exe`, PID: 2}, true
+	}
+	return App{Name: name, Path: `C:\Games\` + name, PID: 1}, true
+}
+
+// mapDialer stands in for the physical network: it only reaches the
+// addresses in its map (redirected to local test servers).
+type mapDialer struct {
+	mu   sync.Mutex
+	m    map[string]string
+	used []string
+}
+
+func (d *mapDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	d.mu.Lock()
+	to, ok := d.m[network+" "+addr]
+	d.used = append(d.used, network+" "+addr)
+	d.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("direct network cannot reach %s", addr)
+	}
+	var nd net.Dialer
+	return nd.DialContext(ctx, network, to)
+}
+
+func run(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil {
+		t.Fatalf("ip %s: %v %s", strings.Join(args, " "), err, out)
+	}
+}
+
+func dnsServer(t *testing.T, answers map[string]netip.Addr) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var p dnsmessage.Parser
+			h, err := p.Start(buf[:n])
+			if err != nil {
+				continue
+			}
+			q, err := p.Question()
+			if err != nil {
+				continue
+			}
+			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true})
+			b.StartQuestions()
+			b.Question(q)
+			if a, ok := answers[q.Name.String()]; ok && q.Type == dnsmessage.TypeA {
+				b.StartAnswers()
+				b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 300}, dnsmessage.AResource{A: a.As4()})
+			}
+			out, _ := b.Finish()
+			pc.WriteTo(out, from)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func lookup(t *testing.T, name string) (netip.Addr, error) {
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "udp", "198.18.0.2:53")
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	addrs, err := r.LookupNetIP(ctx, "ip4", name)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return addrs[0], nil
+}
+
+func httpGet(t *testing.T, localPort int, url string) (string, error) {
+	tr := &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP("198.18.0.1"), Port: localPort}, Timeout: 8 * time.Second}).DialContext, DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr, Timeout: 15 * time.Second}).Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return string(b), err
+}
+
+// TestEngineOnLinuxTUN runs the engine on a real TUN device: per-app
+// routing (VPN vs direct), the DNS proxy with .ir bypass, Iranian ranges
+// and UDP through the VPN.
+func TestEngineOnLinuxTUN(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	if _, err := exec.LookPath("ip"); err != nil {
+		t.Skip("needs iproute2")
+	}
+	dev, err := tun.CreateTUN("wgcsplit0", 1420)
+	if err != nil {
+		t.Skipf("cannot create TUN: %v", err)
+	}
+	defer dev.Close()
+	run(t, "addr", "add", "198.18.0.1/30", "dev", "wgcsplit0")
+	run(t, "link", "set", "wgcsplit0", "up")
+	run(t, "route", "add", "10.99.0.0/24", "dev", "wgcsplit0")
+	run(t, "route", "add", "203.0.113.0/24", "dev", "wgcsplit0")
+
+	srv, err := awgserver.Start("127.0.0.1", awgserver.DefaultObfuscation, "10.99.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	parsed, err := config.Parse(srv.ClientConfig, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	vpn, err := awg.NewNetTunnel(ctx, parsed.WG, awg.NetTunnelOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vpn.Close()
+
+	// "Direct" web server standing in for an Iranian site.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "direct site") }))
+	defer ln.Close()
+	directDNS := dnsServer(t, map[string]netip.Addr{"site.ir.": netip.MustParseAddr("203.0.113.20")})
+	direct := &mapDialer{m: map[string]string{
+		"tcp 203.0.113.20:80": ln.Addr().String(),
+		"tcp 203.0.113.30:80": ln.Addr().String(),
+		"udp 203.0.113.53:53": directDNS,
+	}}
+	// Fixed source ports identify the "game"; pick a fresh range per run so
+	// sockets lingering from an earlier run do not collide.
+	base := 20000 + int(time.Now().UnixNano()%20000)
+	p1, p2, p3, p4 := base+1, base+2, base+3, base+4
+	owner := &portOwner{ports: map[uint16]string{uint16(p1): "game.exe", uint16(p2): "game.exe", uint16(p3): "game.exe", uint16(p4): "game.exe"}}
+	rules := &Rules{Mode: store.SplitInclude, Apps: []store.AppRule{{Kind: "name", Value: "Game.exe"}}, IranDomains: true,
+		Iran: NewPrefixSet([]netip.Prefix{netip.MustParsePrefix("203.0.113.24/29")})}
+	eng, err := Start(Options{
+		Device: dev, MTU: 1420, DNSAddr: netip.MustParseAddr("198.18.0.2"),
+		VPN: vpn.Net(), Direct: direct, Owner: owner, Rules: rules,
+		DNS:  DNSConfig{VPN: []netip.AddrPort{netip.MustParseAddrPort("10.99.0.1:53")}, Direct: []netip.AddrPort{netip.MustParseAddrPort("203.0.113.53:53")}},
+		Logf: t.Logf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+
+	// The selected game reaches the VPN-only server.
+	body, err := httpGet(t, p1, "http://10.99.0.1/")
+	if err != nil || body != awgserver.Body {
+		t.Fatalf("game via VPN: %q %v", body, err)
+	}
+	// Another program is sent directly and cannot reach it.
+	if _, err := httpGet(t, 0, "http://10.99.0.1/"); err == nil {
+		t.Fatal("an unselected program reached the VPN-only server")
+	}
+	// DNS through the VPN.
+	if a, err := lookup(t, "game.test"); err != nil || a != netip.MustParseAddr("10.99.0.1") {
+		t.Fatalf("game.test = %v %v", a, err)
+	}
+	// .ir is resolved directly and then routed directly even for the game.
+	a, err := lookup(t, "site.ir")
+	if err != nil || a != netip.MustParseAddr("203.0.113.20") {
+		t.Fatalf("site.ir = %v %v", a, err)
+	}
+	body, err = httpGet(t, p2, "http://203.0.113.20/")
+	if err != nil || body != "direct site" {
+		t.Fatalf("game to .ir site: %q %v", body, err)
+	}
+	// Iranian ranges go direct even for the game.
+	body, err = httpGet(t, p3, "http://203.0.113.30/")
+	if err != nil || body != "direct site" {
+		t.Fatalf("game to Iranian range: %q %v", body, err)
+	}
+	// UDP through the VPN (echo beacon inside the tunnel).
+	uc, err := net.DialUDP("udp", &net.UDPAddr{IP: net.ParseIP("198.18.0.1"), Port: p1}, &net.UDPAddr{IP: net.ParseIP("10.99.0.1"), Port: awgserver.EchoPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uc.SetDeadline(time.Now().Add(5 * time.Second))
+	uc.Write([]byte("ping-through-split"))
+	buf := make([]byte, 100)
+	n, err := uc.Read(buf)
+	uc.Close()
+	if err != nil || string(buf[:n]) != "ping-through-split" {
+		t.Fatalf("udp echo: %q %v", buf[:n], err)
+	}
+	// Large download through the VPN is accounted to the game.
+	body, err = httpGet(t, p4, "http://10.99.0.1/big")
+	if err != nil || len(body) != 2<<20 {
+		t.Fatalf("big download: %d %v", len(body), err)
+	}
+	apps := eng.Apps()
+	if apps["game.exe"].Rx < 2<<20 || apps["game.exe"].Tx == 0 {
+		t.Fatalf("app stats = %+v", apps)
+	}
+	if _, ok := apps["other.exe"]; ok {
+		t.Fatalf("direct traffic counted as VPN usage: %+v", apps)
+	}
+	// Exclude mode: the game goes direct, others through the VPN.
+	eng.SetRules(&Rules{Mode: store.SplitExclude, Apps: rules.Apps})
+	if _, err := httpGet(t, p2, "http://10.99.0.1/"); err == nil {
+		t.Fatal("excluded game reached the VPN-only server")
+	}
+	if body, err := httpGet(t, 0, "http://10.99.0.1/"); err != nil || body != awgserver.Body {
+		t.Fatalf("other program via VPN in exclude mode: %q %v", body, err)
+	}
+}
