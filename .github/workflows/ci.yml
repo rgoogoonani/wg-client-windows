@@ -41,11 +41,11 @@ jobs:
           npx vitest run
           npm run build
       - name: Unit and integration tests
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -json ./... | go run ./tools/ci/annotate
       - name: Install OpenVPN
         run: sudo apt-get update && sudo apt-get install -y openvpn
       - name: Real TUN device and OpenVPN server tests
-        run: sudo -E env "PATH=$PATH" go test -race -count=1 -run "TestEngineOnLinuxTUN|TestE2EOpenVPN" -v ./internal/split/ ./internal/tunnel/ovpn/
+        run: sudo -E env "PATH=$PATH" go test -race -count=1 -json -run "TestEngineOnLinuxTUN|TestE2EOpenVPN" ./internal/split/ ./internal/tunnel/ovpn/ | go run ./tools/ci/annotate
 
   windows:
     name: Windows build and tests
@@ -65,11 +65,13 @@ jobs:
           Expand-Archive wintun.zip -DestinationPath wintun
           Copy-Item wintun\wintun\bin\amd64\wintun.dll C:\Windows\System32\wintun.dll
       - name: Unit tests
-        run: go test -count=1 ./...
+        shell: bash
+        run: go test -count=1 -json ./... | go run ./tools/ci/annotate
       - name: End-to-end tunnel tests (real adapters, routes and firewall)
         env:
           WGC_E2E: "1"
-        run: go test -count=1 -v -timeout 10m -run "TestE2E|TestWindowsOwner|TestDirectProber" ./internal/tunnel/awg/ ./internal/split/ ./internal/gameping/
+        shell: bash
+        run: go test -count=1 -json -timeout 10m -run "TestE2E|TestWindowsOwner|TestDirectProber" ./internal/tunnel/awg/ ./internal/split/ ./internal/gameping/ | go run ./tools/ci/annotate
       - name: Build
         shell: pwsh
         run: |

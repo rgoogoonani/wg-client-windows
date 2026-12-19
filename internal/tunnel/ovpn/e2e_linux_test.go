@@ -62,9 +62,29 @@ func waitUp(t *testing.T, conn tunnel.Conn) {
 	}
 }
 
-func tunDevices(t *testing.T) string {
+// tunDevices lists the names of the TUN devices in this network namespace.
+func tunDevices(t *testing.T) map[string]bool {
 	out, _ := exec.Command("ip", "-o", "link", "show", "type", "tun").CombinedOutput()
-	return string(out)
+	names := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		// "22: wgcsplit0: <POINTOPOINT,...>"
+		if f := strings.Fields(line); len(f) > 1 {
+			names[strings.TrimSuffix(strings.SplitN(f[1], "@", 2)[0], ":")] = true
+		}
+	}
+	return names
+}
+
+// leftBehind returns the devices in after that were not in before. Other
+// test packages running at the same time may add and remove their own.
+func leftBehind(before, after map[string]bool) []string {
+	var out []string
+	for n := range after {
+		if !before[n] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func TestE2EOpenVPNCertificateAndLogin(t *testing.T) {
@@ -136,8 +156,8 @@ func TestE2EOpenVPNCertificateAndLogin(t *testing.T) {
 			if _, closed := rec.state(); closed != 1 {
 				t.Fatalf("platform closed %d times", closed)
 			}
-			if after := tunDevices(t); after != before {
-				t.Fatalf("tun device left behind:\nbefore %s\nafter %s", before, after)
+			if left := leftBehind(before, tunDevices(t)); len(left) > 0 {
+				t.Fatalf("tun device left behind: %v", left)
 			}
 		})
 	}
