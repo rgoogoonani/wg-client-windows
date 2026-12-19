@@ -1,37 +1,61 @@
-"""Renders the app, tray and in-app icons from the Green Ping logo.
+"""Renders the app and tray icons from the Green Ping logo.
 
 Run from the repository root (needs Pillow): python3 tools/icons/render.py
-Reads tools/icons/logo.png and writes packaging/windows/icon.ico and
-appicon.png, cmd/wgclient/assets/* and frontend/src/assets/logo.png.
+Reads tools/icons/logo.png (the logo on black) and writes
+packaging/windows/icon.ico and appicon.png and cmd/wgclient/assets/*.
+
+The icons have no background: the logo is cut out of its black square
+(its own black outlines stay), as the user asked. The logo appears only
+as the program icon, not inside the app.
 """
 
 import io
 import struct
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 SRC = "tools/icons/logo.png"
 
 
-def tile(logo: Image.Image, size: int, radius: float = 0.22) -> Image.Image:
-    """The logo on its own dark background, in a rounded square."""
-    img = logo.resize((size, size), Image.LANCZOS).convert("RGBA")
-    mask = Image.new("L", (size * 4, size * 4), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=int(size * 4 * radius), fill=255)
-    img.putalpha(mask.resize((size, size), Image.LANCZOS))
-    return img
+def cutout(logo: Image.Image) -> Image.Image:
+    """The logo with a transparent background, cropped to a square."""
+    g = logo.getchannel("G")
+    # The logo's green is bright; the haze around it stays below ~35.
+    fg = g.point(lambda v: 255 if v > 55 else 0)
+    # Close the black outlines between green parts, then fill holes
+    # (everything the outside cannot reach belongs to the logo).
+    fg = fg.filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.MinFilter(17))
+    outside = fg.copy()
+    ImageDraw.floodfill(outside, (0, 0), 128)
+    mask = outside.point(lambda v: 0 if v == 128 else 255)
+    # Shrink back over the closing's rounding and soften the edge.
+    mask = mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.2))
+    img = logo.convert("RGBA")
+    img.putalpha(mask)
+    box = mask.point(lambda v: 255 if v > 8 else 0).getbbox()
+    img = img.crop(box)
+    side = int(max(img.size) * 1.04)
+    out = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    out.paste(img, ((side - img.width) // 2, (side - img.height) // 2), img)
+    return out
+
+
+def sized(img: Image.Image, size: int) -> Image.Image:
+    return img.resize((size, size), Image.LANCZOS)
 
 
 def with_dot(img: Image.Image, color: str) -> Image.Image:
     """Adds a status dot in the bottom right corner (tray icons)."""
     size = img.width
     big = img.resize((size * 4, size * 4), Image.LANCZOS)
-    d = ImageDraw.Draw(big)
     r = size * 4 * 0.2
     cx = cy = size * 4 - r * 1.3
     ring = r * 1.3
-    d.ellipse((cx - ring, cy - ring, cx + ring, cy + ring), fill=(5, 12, 6, 255))
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=color)
+    # A transparent ring separates the dot from the logo on any taskbar.
+    hole = Image.new("L", big.size, 255)
+    ImageDraw.Draw(hole).ellipse((cx - ring, cy - ring, cx + ring, cy + ring), fill=0)
+    big.putalpha(ImageChops.multiply(big.getchannel("A"), hole))
+    ImageDraw.Draw(big).ellipse((cx - r, cy - r, cx + r, cy + r), fill=color)
     return big.resize((size, size), Image.LANCZOS)
 
 
@@ -56,16 +80,15 @@ def ico(images) -> bytes:
 
 
 def main():
-    logo = Image.open(SRC).convert("RGB")
+    logo = cutout(Image.open(SRC).convert("RGB"))
     app_sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     with open("packaging/windows/icon.ico", "wb") as f:
-        f.write(ico([tile(logo, s) for s in app_sizes]))
-    tile(logo, 512).save("packaging/windows/appicon.png", optimize=True)
-    tile(logo, 256).save("cmd/wgclient/assets/app.png", optimize=True)
-    tile(logo, 128, radius=0.5).save("frontend/src/assets/logo.png", optimize=True)
-    dots = {"off": "#9aa3c0", "on": "#34d399", "busy": "#fbbf24", "err": "#f87171"}
+        f.write(ico([sized(logo, s) for s in app_sizes]))
+    sized(logo, 512).save("packaging/windows/appicon.png", optimize=True)
+    sized(logo, 256).save("cmd/wgclient/assets/app.png", optimize=True)
+    dots = {"off": "#8fa89a", "on": "#34d399", "busy": "#fbbf24", "err": "#f87171"}
     for name, color in dots.items():
-        imgs = [with_dot(tile(logo, s), color) for s in [16, 20, 24, 32, 48]]
+        imgs = [with_dot(sized(logo, s), color) for s in [16, 20, 24, 32, 48]]
         with open(f"cmd/wgclient/assets/tray-{name}.ico", "wb") as f:
             f.write(ico(imgs))
 

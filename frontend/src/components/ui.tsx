@@ -197,14 +197,14 @@ export function initials(name: string) {
   return s.toUpperCase();
 }
 
-/** A stable gradient per name, from the brand hues. */
+/** A stable gradient per name, from deep greens (white initials stay readable). */
 export function avatarStyle(name: string): React.CSSProperties {
   const pairs = [
-    ["#7c5cff", "#22d3ee"],
-    ["#f472b6", "#7c5cff"],
-    ["#22d3ee", "#34d399"],
-    ["#fb923c", "#f472b6"],
-    ["#5b8cff", "#a48bff"],
+    ["#15803d", "#0f766e"],
+    ["#166534", "#4d7c0f"],
+    ["#0f766e", "#15803d"],
+    ["#047857", "#0e7490"],
+    ["#3f6212", "#15803d"],
   ];
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;

@@ -367,7 +367,7 @@ export default function HomePage() {
             <LiveTiles />
           ) : (
             <button className="btn" onClick={smartConnect} disabled={smart.state === "testing" || status.state === "connecting"} title={t("home.smartHint")}>
-              {smart.state === "testing" ? <Spinner /> : <Sparkles size={16} color="var(--cyan)" />}
+              {smart.state === "testing" ? <Spinner /> : <Sparkles size={16} color="var(--accent-2)" />}
               {t("home.smart")}
             </button>
           )}

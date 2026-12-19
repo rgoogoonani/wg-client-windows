@@ -81,7 +81,7 @@ func runWindowsUI() error {
 		MinHeight:        620,
 		Frameless:        true,
 		Hidden:           hidden,
-		BackgroundColour: application.NewRGB(11, 16, 32),
+		BackgroundColour: application.NewRGB(6, 18, 12),
 		InitialPosition:  application.WindowCentered,
 		URL:              "/",
 		Windows:          application.WindowsWindow{Theme: application.Dark},

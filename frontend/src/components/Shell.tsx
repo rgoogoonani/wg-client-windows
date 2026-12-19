@@ -3,16 +3,9 @@ import { useEffect, useRef } from "react";
 import { inWails, wails } from "../api/transport";
 import { t } from "../i18n";
 import { act, go, importFiles, setState, useStore, type Page } from "../store";
-import logoUrl from "../assets/logo.png";
-
-export function Logo({ size = 20 }: { size?: number }) {
-  return <img className="logo" src={logoUrl} width={size} height={size} alt="" aria-hidden draggable={false} />;
-}
-
 export function TitleBar() {
   return (
     <header className="titlebar">
-      <Logo />
       <span>{t("app.name")}</span>
       <span className="spacer" />
       {inWails && (
@@ -74,7 +67,7 @@ export function Toasts() {
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((x) => (
         <div key={x.id} className="glass toast">
-          {x.kind === "error" ? <AlertTriangle size={17} color="var(--bad)" /> : x.kind === "success" ? <CheckCircle2 size={17} color="var(--ok)" /> : <Info size={17} color="var(--cyan)" />}
+          {x.kind === "error" ? <AlertTriangle size={17} color="var(--bad)" /> : x.kind === "success" ? <CheckCircle2 size={17} color="var(--ok)" /> : <Info size={17} color="var(--accent-2)" />}
           <span>{x.text}</span>
         </div>
       ))}

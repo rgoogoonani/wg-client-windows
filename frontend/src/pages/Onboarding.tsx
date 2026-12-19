@@ -1,7 +1,6 @@
 import { Gamepad2, Plus, Power, Sun } from "lucide-react";
 import { useState } from "react";
 import { ImportDialog } from "../components/Dialogs";
-import { Logo } from "../components/Shell";
 import { Glass, Segmented } from "../components/ui";
 import { digits, t } from "../i18n";
 import { act, getState, saveSettings, useStore } from "../store";
@@ -24,7 +23,6 @@ export default function Onboarding() {
   return (
     <div className="page">
       <Glass className="onboard">
-        <Logo size={64} />
         <h1>{t("onboard.welcome")}</h1>
         <div className="muted">{t("onboard.intro")}</div>
         <div className="steps">
@@ -56,7 +54,7 @@ export default function Onboarding() {
           <div className="step">
             <span className="rank first">{digits(3)}</span>
             <b>{t("onboard.step3")}</b>
-            <Power size={34} color="var(--violet)" style={{ marginTop: 6 }} />
+            <Power size={34} color="var(--accent)" style={{ marginTop: 6 }} />
           </div>
         </div>
         <div className="row">

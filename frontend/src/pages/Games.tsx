@@ -122,7 +122,7 @@ function RegionFinder({ game }: { game: Game }) {
   return (
     <Glass className="card">
       <div className="row" style={{ marginBottom: 10 }}>
-        <MapPin size={17} color="var(--cyan)" />
+        <MapPin size={17} color="var(--accent-2)" />
         <h3 style={{ margin: 0 }}>{t("games.regions")}</h3>
         <span className="spacer" style={{ flex: 1 }} />
         <button className="btn sm" disabled={rt.running} onClick={() => act("games.regions", { gameId: game.id, profileId: "" })}>

@@ -3,7 +3,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { LogLine, Settings, Subscription, UpdateInfo } from "../api/types";
 import { call, inWails } from "../api/transport";
 import { Confirm, Glass, Segmented, Setting, Spinner, Toggle } from "../components/ui";
-import { Logo } from "../components/Shell";
 import { digits, t } from "../i18n";
 import { ago } from "../lib/format";
 import { act, saveSettings, toast, useStore } from "../store";
@@ -342,7 +341,6 @@ export default function SettingsPage() {
 
       <Section title={t("settings.about")}>
         <div className="row" style={{ flexWrap: "wrap" }}>
-          <Logo size={34} />
           <div className="grow" style={{ flex: 1 }}>
             <div style={{ fontWeight: 700 }}>{t("app.name")}</div>
             <div className="muted small num">{t("settings.version", { v: digits(String(info.version ?? "dev")) })}</div>
