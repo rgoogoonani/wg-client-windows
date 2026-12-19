@@ -20,6 +20,7 @@ import (
 	"github.com/rgoogoonani/wg-client-windows/internal/ipc"
 	"github.com/rgoogoonani/wg-client-windows/internal/service"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
+	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
 )
 
@@ -69,10 +70,18 @@ func (s *winService) Execute(args []string, req <-chan svc.ChangeRequest, status
 		return true, 1
 	}
 	service.ProbeAfterUp = awg.PinToPhysical
+	driver, ov := newWindowsDriver(dir)
 	core, err := service.New(service.Options{
 		DataDir:   dir,
 		Protector: store.DPAPIProtector{},
-		Driver:    newWindowsDriver(dir),
+		Driver:    driver,
+		ProbeOVPN: func(ctx context.Context, req *tunnel.Request) (tunnel.Conn, error) {
+			c, err := ov.Probe(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			return c, nil
+		},
 	})
 	if err != nil {
 		s.logError("starting: %v", err)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
 	"github.com/rgoogoonani/wg-client-windows/internal/testutil/ovpnserver"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
@@ -233,4 +235,57 @@ func TestE2EOpenVPNRouteNoExec(t *testing.T) {
 	if string(b) != ovpnserver.Body {
 		t.Fatalf("body %q", b)
 	}
+}
+
+// A test connection (Probe) runs without touching the computer's routes
+// or DNS even when the server pushes a default gateway, and reaches the
+// VPN through sockets bound to it.
+func TestE2EOpenVPNProbe(t *testing.T) {
+	srv := ovpnserver.Start(t, ovpnserver.Options{Push: []string{
+		"redirect-gateway def1", "dhcp-option DNS 10.98.0.53", "block-outside-dns",
+	}})
+	d := realDriver(t)
+	routesBefore := ipRoutes(t)
+	conn, err := d.Probe(context.Background(), newRequest(t, srv.ClientConfig(false), store.Secret{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitUp(t, conn)
+	info := conn.Info()
+	if info.RedirectGateway || len(info.DNS) != 0 || info.RouteGateway.String() != srv.Gateway || info.Dev == "" {
+		t.Fatalf("up info %+v (gateway %s)", info, srv.Gateway)
+	}
+	for _, r := range ipRoutes(t) {
+		if strings.Contains(r, info.Dev) && !strings.Contains(r, "proto kernel") {
+			t.Fatalf("route added through the test connection: %q\nbefore: %q", r, routesBefore)
+		}
+	}
+	if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
+		t.Fatalf("body %q", got)
+	}
+	// The prober the service uses binds to the tunnel too.
+	p := gameping.ProberFor(conn)
+	if p == nil {
+		t.Fatal("no prober for the test connection")
+	}
+	ap := netip.MustParseAddrPort(srv.Gateway + ":8080")
+	if _, err := p.Connect(context.Background(), ap, 3*time.Second); err != nil {
+		t.Fatalf("connect through the prober: %v", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Connect(context.Background(), ap, time.Second); err == nil {
+		t.Fatal("prober still reaches the VPN after Close")
+	}
+}
+
+func ipRoutes(t *testing.T) []string {
+	t.Helper()
+	out, err := exec.Command("ip", "-4", "route", "show", "table", "all").CombinedOutput()
+	if err != nil {
+		t.Fatalf("ip route: %v %s", err, out)
+	}
+	return strings.Split(strings.TrimSpace(string(out)), "\n")
 }

@@ -45,6 +45,11 @@ type Options struct {
 	BlockIPv6 bool
 }
 
+// AlwaysPermit lists executables added to every rule set's PermitApps:
+// the OpenVPN that runs test connections next to any tunnel. Set it once,
+// before the first Enable.
+var AlwaysPermit []string
+
 // Enable installs the firewall rules described by o. It replaces any rules
 // previously installed by this process.
 func Enable(o Options) error {
@@ -61,7 +66,7 @@ func Enable(o Options) error {
 		if err := permitWireGuardService(session, bo, 15); err != nil {
 			return wrapErr(err)
 		}
-		for _, app := range o.PermitApps {
+		for _, app := range append(append([]string(nil), o.PermitApps...), AlwaysPermit...) {
 			if err := permitApp(session, bo, 15, app); err != nil {
 				return wrapErr(err)
 			}

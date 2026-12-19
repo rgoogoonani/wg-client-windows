@@ -5,7 +5,7 @@ import { Empty, Glass, GradeBadge, LevelDot, ProtoBadge, Segmented, Spinner, ava
 import { call } from "../api/transport";
 import { ago, ms as fmtMs, pct } from "../lib/format";
 import { better, levelOf, scales } from "../lib/levels";
-import { digits, local, t } from "../i18n";
+import { digits, local, problemText, t } from "../i18n";
 import { DIRECT, act, connect, getState, saveSettings, setState, useStore } from "../store";
 
 type Platform = "all" | "pc" | "mobile";
@@ -73,7 +73,11 @@ function ResultRow({ e, rank, baseline }: { e: GameEntry; rank?: number; baselin
             </span>
           )}
           {delta && <span>{delta}</span>}
-          {!r.ok && <span>{e.errorCode === "connect_required" ? t("games.connectFirst") : t("grade.unreachable")}</span>}
+          {!r.ok && (
+            <span style={problemText(e.errorCode) ? { color: "var(--warn)" } : undefined}>
+              {e.errorCode === "connect_required" ? t("games.connectFirst") : (problemText(e.errorCode) ?? t("grade.unreachable"))}
+            </span>
+          )}
         </div>
       </div>
       {r.ok ? (

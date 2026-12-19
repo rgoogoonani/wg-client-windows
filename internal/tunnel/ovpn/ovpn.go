@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
@@ -36,6 +37,8 @@ type Driver struct {
 	// Platform, when set, prepares each connection for the operating
 	// system (Windows: network adapters, firewall rules, DNS).
 	Platform func(ctx context.Context, req *tunnel.Request) (Platform, error)
+	// ProbePlatform, when set, prepares each test connection (see Probe).
+	ProbePlatform func(ctx context.Context, req *tunnel.Request) (Platform, error)
 	// Configure adjusts the command before it starts (Windows: hide the
 	// console window).
 	Configure func(cmd *exec.Cmd)
@@ -167,9 +170,12 @@ type Conn struct {
 	removeCfg  sync.Once
 
 	platform Platform
-	collect  string // "UP" / "DOWN" while an up-down environment arrives
-	env      map[string]string
-	upInfo   UpInfo
+	// probe: a test connection that changes no routes; sockets reach the
+	// VPN by binding to it.
+	probe   bool
+	collect string // "UP" / "DOWN" while an up-down environment arrives
+	env     map[string]string
+	upInfo  UpInfo
 }
 
 type secrets struct{ user, pass, keyPass string }
@@ -187,8 +193,75 @@ func randomName() string {
 	return hex.EncodeToString(b[:])
 }
 
+// probeLines keep a test connection away from the computer's network
+// settings: OpenVPN adds no routes (the unused route line makes it report
+// the VPN gateway), ignores the server's DNS, gateway and firewall
+// settings, and gives up after one try per server.
+var probeLines = []string{
+	"route-noexec",
+	"route 0.0.0.0 0.0.0.0 vpn_gateway 9000",
+	`pull-filter ignore "redirect-gateway"`,
+	`pull-filter ignore "redirect-private"`,
+	`pull-filter ignore "dhcp-option"`,
+	`pull-filter ignore "dns"`,
+	`pull-filter ignore "block-outside-dns"`,
+	`pull-filter ignore "register-dns"`,
+	"connect-retry-max 1",
+	"server-poll-timeout 10",
+	"resolv-retry 5",
+}
+
+// probeDropped are profile options a test connection leaves out, for the
+// same reason (and dev-node, which would make OpenVPN wait for an adapter
+// that the real connection may be using).
+var probeDropped = map[string]bool{
+	"redirect-gateway": true, "redirect-private": true, "dhcp-option": true, "dns": true,
+	"block-outside-dns": true, "register-dns": true, "dev-node": true,
+}
+
+// probeProfile removes probeDropped options from a profile, leaving inline
+// blocks such as <ca> untouched.
+func probeProfile(text string) string {
+	var b strings.Builder
+	inline := ""
+	for _, line := range strings.SplitAfter(text, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case inline != "":
+			if strings.EqualFold(t, "</"+inline+">") {
+				inline = ""
+			}
+		case strings.HasPrefix(t, "<") && strings.HasSuffix(t, ">") && !strings.HasPrefix(t, "</"):
+			inline = strings.ToLower(strings.Trim(t, "<>"))
+		default:
+			if f := strings.Fields(t); len(f) > 0 && probeDropped[strings.ToLower(strings.TrimPrefix(f[0], "--"))] {
+				continue
+			}
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
 // Connect implements tunnel.Driver.
 func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn, error) {
+	c, err := d.start(ctx, req, false)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Probe starts a profile for measurements only, next to whatever else is
+// connected: OpenVPN changes no routes, DNS or firewall settings, and the
+// VPN is reached through DialContext, or by sockets bound with
+// TunnelAddr and SocketControl. The caller waits for Snapshot().Up and
+// must Close the connection.
+func (d *Driver) Probe(ctx context.Context, req *tunnel.Request) (*Conn, error) {
+	return d.start(ctx, req, true)
+}
+
+func (d *Driver) start(ctx context.Context, req *tunnel.Request, probe bool) (*Conn, error) {
 	if req.Parsed == nil || req.Parsed.OVPN == nil {
 		return nil, tunnel.Fatalf(tunnel.CodeConfigInvalid, "not an OpenVPN profile")
 	}
@@ -226,8 +299,12 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 
+	text := ov.Text
+	if probe {
+		text = probeProfile(text)
+	}
 	lines := []string{
-		strings.TrimRight(ov.Text, "\n"),
+		strings.TrimRight(text, "\n"),
 		"# added by WG Client",
 		fmt.Sprintf("management 127.0.0.1 %d", port),
 		"management-client",
@@ -237,9 +314,14 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 		"auth-retry none",
 		"verb 3",
 	}
+	newPlatform := d.Platform
+	if probe {
+		lines = append(lines, probeLines...)
+		newPlatform = d.ProbePlatform
+	}
 	var platform Platform
-	if d.Platform != nil {
-		p, err := d.Platform(ctx, req)
+	if newPlatform != nil {
+		p, err := newPlatform(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -259,7 +341,7 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 	if err := os.WriteFile(cfgPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	c := &Conn{logf: logf, done: make(chan struct{}), secret: sec, cfgPath: cfgPath, platform: platform}
+	c := &Conn{logf: logf, done: make(chan struct{}), secret: sec, cfgPath: cfgPath, platform: platform, probe: probe}
 	cleanup := true
 	defer func() {
 		if cleanup {
@@ -572,10 +654,37 @@ func (c *Conn) TunnelAddr() netip.Addr {
 	return a
 }
 
-// DialContext dials through the tunnel (the system routes through it).
+// DialContext dials through the tunnel: the system routes through it, or,
+// for a test connection, the socket is bound to it.
 func (c *Conn) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	var d net.Dialer
+	if c.probe {
+		ip := c.TunnelAddr()
+		if !ip.Is4() {
+			return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "the test connection has no IPv4 address")
+		}
+		switch network {
+		case "tcp", "tcp4":
+			network, d.LocalAddr = "tcp4", &net.TCPAddr{IP: ip.AsSlice()}
+		case "udp", "udp4":
+			network, d.LocalAddr = "udp4", &net.UDPAddr{IP: ip.AsSlice()}
+		default:
+			return nil, fmt.Errorf("%s is not available through the test connection", network)
+		}
+		d.Control = c.SocketControl()
+	}
 	return d.DialContext(ctx, network, addr)
+}
+
+// SocketControl binds sockets to the tunnel's adapter. It is set only for
+// test connections, where no routes lead into the tunnel.
+func (c *Conn) SocketControl() func(network, address string, rc syscall.RawConn) error {
+	if !c.probe {
+		return nil
+	}
+	return func(network, _ string, rc syscall.RawConn) error {
+		return bindToTunnel(c.Info(), c.platform, network, rc)
+	}
 }
 
 func (c *Conn) stop() {

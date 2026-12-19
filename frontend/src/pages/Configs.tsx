@@ -4,7 +4,7 @@ import type { Profile } from "../api/types";
 import { ImportDialog } from "../components/Dialogs";
 import { Confirm, Empty, Glass, GradeBadge, LevelDot, MenuButton, Modal, ProtoBadge, Segmented, Spinner, avatarStyle, initials } from "../components/ui";
 import { inWails } from "../api/transport";
-import { t } from "../i18n";
+import { problemText, t } from "../i18n";
 import { bytes, ms as fmtMs } from "../lib/format";
 import { act, connect, credentialsFor, disconnect, setState, toast, useStore } from "../store";
 
@@ -130,6 +130,9 @@ function Row({ p, rank }: { p: Profile; rank?: number }) {
               <KeyRound size={12} />
               {t("configs.needsLogin")}
             </span>
+          )}
+          {q && !q.ok && problemText(q.errorCode) && !(p.needsCredentials && q.errorCode === "credentials_required") && (
+            <span style={{ color: "var(--warn)" }}>{problemText(q.errorCode)}</span>
           )}
         </div>
       </div>

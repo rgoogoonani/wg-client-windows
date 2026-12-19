@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
@@ -24,6 +25,8 @@ type ProbeResult struct {
 	OK        bool      `json:"ok"`
 	LatencyMs int       `json:"latencyMs,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	// ErrorCode is a stable identifier of Error the UI translates.
+	ErrorCode string `json:"errorCode,omitempty"`
 	// Kind is "real" (request through the tunnel) or "tcp" (TCP connect to
 	// the server only, used for OpenVPN profiles that are not connected).
 	Kind string `json:"kind"`
@@ -86,6 +89,85 @@ func probeAWG(ctx context.Context, wg *config.WGConfig) ProbeResult {
 	return probeThrough(ctx, t.DialContext, gameping.NetstackProber{Net: t.Net()}, func() bool { return !t.Snapshot().LastHandshake.IsZero() })
 }
 
+// OVPNProbeSlots is how many OpenVPN test connections run at a time (on
+// Windows each needs a spare adapter, see ovpn.TestAdapterNames).
+const OVPNProbeSlots = 2
+
+// ovpnProbeTimeout bounds starting an OpenVPN test connection.
+const ovpnProbeTimeout = 30 * time.Second
+
+// startOVPNProbe starts an OpenVPN test connection for a profile and waits
+// until it is up. release closes it.
+func (c *Core) startOVPNProbe(ctx context.Context, id string, p *config.Parsed) (conn tunnel.Conn, release func(), err error) {
+	if c.opts.ProbeOVPN == nil {
+		return nil, nil, errConnectFirst
+	}
+	sec, err := c.Store.Secret(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	prof, err := c.Store.Get(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	select {
+	case c.ovpnProbes <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	free := func() { <-c.ovpnProbes }
+	sctx, cancel := context.WithTimeout(ctx, ovpnProbeTimeout)
+	defer cancel()
+	logf := func(format string, args ...any) { c.Log.Logf("test %q: "+format, append([]any{prof.Name}, args...)...) }
+	conn, err = c.opts.ProbeOVPN(sctx, &tunnel.Request{ProfileID: id, Name: prof.Name, Parsed: p, Secret: sec, Logf: logf})
+	if err != nil {
+		free()
+		return nil, nil, err
+	}
+	if err := waitUp(sctx, conn); err != nil {
+		conn.Close()
+		free()
+		return nil, nil, err
+	}
+	return conn, func() { conn.Close(); free() }, nil
+}
+
+// waitUp waits for an OpenVPN connection to be established.
+func waitUp(ctx context.Context, conn tunnel.Conn) error {
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+	for !conn.Snapshot().Up {
+		select {
+		case <-conn.Done():
+			if err := conn.Err(); err != nil {
+				return err
+			}
+			return tunnel.Errorf(tunnel.CodeTunnelFailed, "OpenVPN stopped")
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return tunnel.Errorf(tunnel.CodeNoHandshake, "the server did not answer")
+			}
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+	return nil
+}
+
+// probeOVPNConn measures an OpenVPN profile through a test connection.
+func (c *Core) probeOVPNConn(ctx context.Context, id string, p *config.Parsed) ProbeResult {
+	conn, release, err := c.startOVPNProbe(ctx, id, p)
+	if err != nil {
+		return ProbeResult{Error: err.Error(), ErrorCode: tunnel.ErrorCode(err), Kind: "real"}
+	}
+	defer release()
+	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return probeThrough(pctx, conn.DialContext, gameping.ProberFor(conn), nil)
+}
+
+// probeOVPN only connects to the TCP servers of a profile (when OpenVPN
+// test connections are not available).
 func probeOVPN(ctx context.Context, ov *config.OVPNConfig) ProbeResult {
 	var lastErr error
 	for _, r := range ov.Remotes {
@@ -127,6 +209,8 @@ func (c *Core) probeServer(ctx context.Context, p *config.Parsed) (*gameping.Res
 // profile is measured through the live connection (a second tunnel with
 // the same key would disturb it).
 func (c *Core) runProbes(ctx context.Context, ids []string, report func(ProbeResult)) {
+	// OpenVPN tests wait for their own slots (startOVPNProbe) and do not
+	// hold these.
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for _, id := range ids {
@@ -138,12 +222,16 @@ func (c *Core) runProbes(ctx context.Context, ids []string, report func(ProbeRes
 		wg.Add(1)
 		go func(id string, p *config.Parsed) {
 			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
+			conn, active := c.Manager.ActiveConn()
+			live := conn != nil && active == id && c.Manager.Status().State == tunnel.StateConnected
+			if live || p.WG != nil || c.opts.ProbeOVPN == nil {
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				defer func() { <-sem }()
 			}
-			defer func() { <-sem }()
 			var (
 				r      ProbeResult
 				server *gameping.Result
@@ -155,16 +243,20 @@ func (c *Core) runProbes(ctx context.Context, ids []string, report func(ProbeRes
 				defer swg.Done()
 				server, level = c.probeServer(ctx, p)
 			}()
-			conn, active := c.Manager.ActiveConn()
 			switch {
-			case conn != nil && active == id && c.Manager.Status().State == tunnel.StateConnected:
+			case live:
 				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 				r = probeThrough(pctx, conn.DialContext, gameping.ProberFor(conn), nil)
 				cancel()
 			case p.WG != nil:
 				r = probeAWG(ctx, p.WG)
+			case c.opts.ProbeOVPN != nil:
+				r = c.probeOVPNConn(ctx, id, p)
 			default:
 				r = probeOVPN(ctx, p.OVPN)
+			}
+			if ctx.Err() != nil {
+				return // cancelled: the result says nothing about the profile
 			}
 			swg.Wait()
 			r.ID, r.At = id, time.Now().UTC()

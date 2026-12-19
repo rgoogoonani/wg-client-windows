@@ -44,6 +44,10 @@ type Options struct {
 	Bypass func() gameping.Prober
 	// HTTPClient is used for list downloads (default: a 20 s client).
 	HTTPClient *http.Client
+	// ProbeOVPN starts an OpenVPN profile for measurements only, next to
+	// whatever is connected (nil: OpenVPN profiles are measured only
+	// while connected). The connection is up once Snapshot().Up is set.
+	ProbeOVPN func(ctx context.Context, req *tunnel.Request) (tunnel.Conn, error)
 }
 
 // Core wires everything together.
@@ -60,12 +64,14 @@ type Core struct {
 
 	probeMu     sync.Mutex
 	probeCancel context.CancelFunc
-	subs        *subscriptionUpdater
-	games       *gameState
-	pathmon     pathMonitor
-	quality     qualityCache
-	fail        failoverState
-	stopLoops   chan struct{}
+	// ovpnProbes limits OpenVPN test connections (each needs an adapter).
+	ovpnProbes chan struct{}
+	subs       *subscriptionUpdater
+	games      *gameState
+	pathmon    pathMonitor
+	quality    qualityCache
+	fail       failoverState
+	stopLoops  chan struct{}
 }
 
 // New opens the data directory and prepares the service.
@@ -83,7 +89,7 @@ func New(opts Options) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening statistics: %w", err)
 	}
-	c := &Core{Store: st, Settings: ss, Stats: rec, Bus: NewBus(), Log: logger, opts: opts}
+	c := &Core{Store: st, Settings: ss, Stats: rec, Bus: NewBus(), Log: logger, opts: opts, ovpnProbes: make(chan struct{}, OVPNProbeSlots)}
 	ipinfo := opts.IPInfo
 	if ipinfo == nil {
 		ipinfo = CloudflareTrace
@@ -542,7 +548,8 @@ func (c *Core) registerMethods() {
 			if c.probeCancel != nil {
 				c.probeCancel()
 			}
-			pctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			// OpenVPN test connections take a few seconds each.
+			pctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 			c.probeCancel = cancel
 			c.probeMu.Unlock()
 			c.Bus.Publish("probe", map[string]any{"state": "start", "ids": ids})

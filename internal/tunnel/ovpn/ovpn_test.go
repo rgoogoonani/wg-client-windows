@@ -477,3 +477,72 @@ func TestCancelledContext(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestProbeProfileDropsNetworkSettings(t *testing.T) {
+	in := "client\r\ndev tun\nredirect-gateway def1 bypass-dhcp\n  dhcp-option DNS 1.1.1.1\n--block-outside-dns\n" +
+		"dns server 0 address 9.9.9.9\nregister-dns\ndev-node \"My TAP\"\nremote a.example 1194\n" +
+		"<ca>\nredirect-gateway inside a block stays\n</ca>\n<tls-crypt>\ndns x\n</tls-crypt>\nverb 3\n"
+	want := "client\r\ndev tun\nremote a.example 1194\n" +
+		"<ca>\nredirect-gateway inside a block stays\n</ca>\n<tls-crypt>\ndns x\n</tls-crypt>\nverb 3\n"
+	if got := probeProfile(in); got != want {
+		t.Fatalf("probeProfile:\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestProbeUsesProbePlatformAndLines(t *testing.T) {
+	d, out, rec := fakeDriverRec(t, "ok")
+	probeRec := &recorder{lines: []string{"disable-dco"}}
+	d.ProbePlatform = func(ctx context.Context, req *tunnel.Request) (Platform, error) { return probeRec, nil }
+	profile := strings.Replace(sampleProfile, "client\n", "client\nredirect-gateway def1\nblock-outside-dns\n", 1)
+	c, err := d.Probe(context.Background(), newRequest(t, profile, store.Secret{Username: "u", Password: "p"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "connected", func() bool { return c.Snapshot().Up })
+	if ups, _ := rec.state(); len(ups) != 0 {
+		t.Fatalf("the connection platform was used for a test: %+v", ups)
+	}
+	if ups, _ := probeRec.state(); len(ups) != 1 {
+		t.Fatalf("probe platform ups = %d", len(ups))
+	}
+	seen, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := string(seen)
+	for _, want := range append([]string{"disable-dco", "remote vpn.example.com 1194"}, probeLines...) {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("config lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"redirect-gateway def1", "\nblock-outside-dns", "dev-node test-adapter"} {
+		if strings.Contains(cfg, bad) {
+			t.Errorf("config keeps %q", bad)
+		}
+	}
+	if c.SocketControl() == nil {
+		t.Fatal("no socket control for a test connection")
+	}
+	// Only IPv4 TCP / UDP can be bound to the tunnel.
+	if _, err := c.DialContext(context.Background(), "ip4:icmp", "127.0.0.1"); err == nil {
+		t.Fatal("raw dial allowed")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, closed := probeRec.state(); closed != 1 {
+		t.Fatalf("probe platform closed %d times", closed)
+	}
+
+	// A normal connection binds nothing.
+	conn, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// (The fake only stops once connected.)
+	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
+	if conn.(*Conn).SocketControl() != nil {
+		t.Fatal("socket control on a normal connection")
+	}
+}

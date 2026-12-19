@@ -256,15 +256,23 @@ func (e *timeoutError) Error() string { return e.msg }
 func (e *timeoutError) Timeout() bool { return true }
 
 // ProberFor returns a prober that measures through an established
-// connection: its private network stack, or (for tunnels the operating
-// system routes) the system stack with the tunnel address as source.
+// connection: its private network stack, or the system stack with the
+// tunnel address as source (and sockets bound to the tunnel when the
+// connection offers SocketControl).
 // It returns nil when c offers neither.
 func ProberFor(c any) Prober {
 	if n, ok := c.(interface{ Net() *netstack.Net }); ok && n.Net() != nil {
 		return NetstackProber{Net: n.Net()}
 	}
 	if a, ok := c.(interface{ TunnelAddr() netip.Addr }); ok && a.TunnelAddr().IsValid() {
-		return DirectProber{LocalAddr: a.TunnelAddr()}
+		p := DirectProber{LocalAddr: a.TunnelAddr()}
+		// Test connections have no routes into them: sockets are bound.
+		if s, ok := c.(interface {
+			SocketControl() func(network, address string, c syscall.RawConn) error
+		}); ok {
+			p.Control = s.SocketControl()
+		}
+		return p
 	}
 	return nil
 }

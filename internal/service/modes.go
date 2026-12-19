@@ -193,8 +193,9 @@ func (c *Core) rankProfiles(ctx context.Context, skip map[string]bool) []ProbeRe
 }
 
 // probeBetter ranks probe results: quality score through the tunnel,
-// then the request latency; OpenVPN results (TCP connect only) rank after
-// measured ones with the same score.
+// then the request latency; results without a quality measurement (TCP
+// connect only, for OpenVPN without test connections) rank after measured
+// ones.
 func probeBetter(a, b ProbeResult) bool {
 	qa, qb := a.Quality != nil && a.Quality.OK, b.Quality != nil && b.Quality.OK
 	if qa != qb {

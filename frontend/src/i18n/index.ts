@@ -35,6 +35,14 @@ export function t(key: MessageKey, vars?: Record<string, string | number>): stri
   return s;
 }
 
+/** Codes that tell the user what to fix (others mean "no answer"). */
+const actionable = new Set(["auth_failed", "credentials_required", "openvpn_missing", "driver_missing", "adapter_in_use", "config_invalid", "tls_failed"]);
+
+/** Explains why a config could not be tested, when the user can act on it. */
+export function problemText(code?: string): string | undefined {
+  return code && actionable.has(code) ? errorText(code) : undefined;
+}
+
 /** Translates a stable error code from the service. */
 export function errorText(code?: string, fallback?: string): string {
   if (!code) return fallback ?? t("err.unknown");

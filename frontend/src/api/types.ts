@@ -160,6 +160,7 @@ export interface ProbeResult {
   ok: boolean;
   latencyMs?: number;
   error?: string;
+  errorCode?: string;
   kind: string;
   quality?: PingResult;
   server?: PingResult;

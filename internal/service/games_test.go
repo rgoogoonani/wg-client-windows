@@ -26,6 +26,11 @@ const testGames = `{"version":1,"updated":"2999-01-01","games":[
 // internet reference all point at the in-process test server.
 func newGameHarness(t *testing.T) *harness {
 	t.Helper()
+	return newGameHarnessWith(t, Options{})
+}
+
+func newGameHarnessWith(t *testing.T, opts Options) *harness {
+	t.Helper()
 	oldIran, oldNet := IranTargets, InternetTargets
 	IranTargets = []gameping.Target{{Host: "127.0.0.1", ICMP: true, TCPPorts: []int{1}}}
 	InternetTargets = []gameping.Target{{Host: "10.99.0.1", ICMP: true, TCPPorts: []int{80}}}
@@ -43,9 +48,8 @@ func newGameHarness(t *testing.T) *harness {
 	if err := os.WriteFile(filepath.Join(dir, "cache", "game-servers.json"), []byte(testGames), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return newHarnessWith(t, dir, Options{
-		Gateway: func() (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil },
-	})
+	opts.Gateway = func() (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
+	return newHarnessWith(t, dir, opts)
 }
 
 func TestGamesMonitorAndModes(t *testing.T) {

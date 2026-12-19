@@ -37,6 +37,16 @@ const (
 	tapHWID        = `root\tap0901`
 )
 
+// TestAdapterNames are the extra TAP adapters for test connections, which
+// run next to the real one (see Driver.Probe). The service runs at most
+// len(TestAdapterNames) tests at a time.
+var TestAdapterNames = []string{"WG Client OpenVPN Test 1", "WG Client OpenVPN Test 2"}
+
+// probeMetric is the interface metric of an adapter in use by a test
+// connection: its network loses to every other route to the same place
+// (the real connection's server may hand out the same addresses).
+const probeMetric = 9000
+
 // FallbackDNS is used when a full-tunnel server pushes no DNS servers.
 var FallbackDNS = []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
 
@@ -72,7 +82,14 @@ func NewWindowsDriver(appDir, workDir string, logf func(string, ...any)) *Driver
 			if err != nil {
 				return nil, err
 			}
-			return newWinPlatform(ctx, req, exe)
+			return newWinPlatform(ctx, req, exe, false)
+		},
+		ProbePlatform: func(ctx context.Context, req *tunnel.Request) (Platform, error) {
+			exe, err := FindOpenVPN(appDir)
+			if err != nil {
+				return nil, err
+			}
+			return newWinPlatform(ctx, req, exe, true)
 		},
 		Configure: func(cmd *exec.Cmd) {
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
@@ -145,8 +162,9 @@ func openVPNAdapters() (adapterKind, map[string]bool) {
 var adapterMu sync.Mutex
 
 // ensureAdapters creates the WG Client adapters with OpenVPN's tapctl
-// when they are missing. It returns which drivers can be used.
-func ensureAdapters(ctx context.Context, exe string) (adapterKind, error) {
+// when they are missing (with probe, also the test adapters). It returns
+// which drivers can be used.
+func ensureAdapters(ctx context.Context, exe string, probe bool) (adapterKind, error) {
 	adapterMu.Lock()
 	defer adapterMu.Unlock()
 	kinds, names := openVPNAdapters()
@@ -173,8 +191,15 @@ func ensureAdapters(ctx context.Context, exe string) (adapterKind, error) {
 			kinds.dco = true
 		}
 	}
-	if !names[TAPAdapterName] {
-		if err := create(tapHWID, TAPAdapterName); err != nil {
+	tapNames := []string{TAPAdapterName}
+	if probe {
+		tapNames = append(tapNames, TestAdapterNames...)
+	}
+	for _, name := range tapNames {
+		if names[name] {
+			continue
+		}
+		if err := create(tapHWID, name); err != nil {
 			errs = append(errs, "TAP: "+err.Error())
 		} else {
 			kinds.tap = true
@@ -194,13 +219,17 @@ type winPlatform struct {
 	logf      func(string, ...any)
 	// split: the split engine decides per app; OpenVPN adds no routes and
 	// the VPN is reached by binding sockets to its adapter.
-	split    bool
+	split bool
+	// probe: a test connection (Driver.Probe), routed like split mode.
+	probe    bool
 	vpnIndex atomic.Uint32
 
 	mu       sync.Mutex
 	firewall bool
 	dnsLUID  winipcfg.LUID
 	routes   []addedRoute
+	// metricLUID is the adapter whose metric a test connection raised.
+	metricLUID winipcfg.LUID
 }
 
 type addedRoute struct {
@@ -262,12 +291,12 @@ func (c *Conn) SplitDialer() split.Dialer {
 	return winnet.InterfaceDialer{Index: p.vpnIndex.Load}
 }
 
-func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string) (*winPlatform, error) {
-	kinds, err := ensureAdapters(ctx, exe)
+func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string, probe bool) (*winPlatform, error) {
+	kinds, err := ensureAdapters(ctx, exe, probe)
 	if err != nil {
 		return nil, err
 	}
-	p := &winPlatform{req: req, exe: exe, kinds: kinds, logf: req.Logf, split: req.NeedsSplitEngine()}
+	p := &winPlatform{req: req, exe: exe, kinds: kinds, logf: req.Logf, split: !probe && req.NeedsSplitEngine(), probe: probe}
 	if p.logf == nil {
 		p.logf = func(string, ...any) {}
 	}
@@ -291,7 +320,7 @@ func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string) (*winP
 			}
 		}
 	}
-	if p.split {
+	if p.split || p.probe {
 		p.mu.Lock()
 		p.routeToServers(p.endpoints)
 		p.mu.Unlock()
@@ -300,6 +329,16 @@ func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string) (*winP
 }
 
 func (p *winPlatform) Lines() []string {
+	if p.probe {
+		// Driver.Probe adds the routing lines. A TAP adapter is used when
+		// there is one: its traffic is sent by openvpn.exe, which the
+		// firewall lets through while another tunnel blocks the rest,
+		// while DCO traffic comes from the kernel.
+		if p.kinds.tap {
+			return []string{"disable-dco"}
+		}
+		return nil
+	}
 	var lines []string
 	if !p.kinds.dco {
 		// Only TAP adapters are available.
@@ -316,6 +355,14 @@ func (p *winPlatform) Lines() []string {
 func (p *winPlatform) Up(c *Conn, info UpInfo) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.probe {
+		return p.upProbe(info)
+	}
+	if luid, err := adapterLUID(info); err == nil {
+		// A test connection that ended without cleaning up (the service
+		// stopped) may have left this adapter's metric raised.
+		restoreMetric(luid)
+	}
 	if p.split {
 		return p.upSplit(info)
 	}
@@ -385,6 +432,64 @@ func (p *winPlatform) upSplit(info UpInfo) error {
 	return nil
 }
 
+// upProbe routes a test connection like split mode, and makes its adapter
+// lose to every other interface.
+func (p *winPlatform) upProbe(info UpInfo) error {
+	luid, err := adapterLUID(info)
+	if err != nil {
+		return err
+	}
+	if iface, err := luid.IPInterface(windows.AF_INET); err == nil && (iface.UseAutomaticMetric || iface.Metric != probeMetric) {
+		iface.UseAutomaticMetric = false
+		iface.Metric = probeMetric
+		if err := iface.Set(); err != nil {
+			p.logf("openvpn test: raising the adapter metric: %v", err)
+		} else {
+			p.metricLUID = luid
+		}
+	}
+	return p.upSplit(info)
+}
+
+// restoreMetric gives an adapter its automatic metric back if a test
+// connection raised it.
+func restoreMetric(luid winipcfg.LUID) {
+	iface, err := luid.IPInterface(windows.AF_INET)
+	if err != nil || iface.UseAutomaticMetric || iface.Metric != probeMetric {
+		return
+	}
+	iface.UseAutomaticMetric = true
+	_ = iface.Set()
+}
+
+// bindToTunnel pins a socket to the adapter of a test connection.
+func bindToTunnel(info UpInfo, platform Platform, network string, rc syscall.RawConn) error {
+	var index uint32
+	if p, ok := platform.(*winPlatform); ok {
+		index = p.vpnIndex.Load()
+	}
+	if index == 0 {
+		luid, err := adapterLUID(info)
+		if err != nil {
+			return err
+		}
+		row, err := luid.Interface()
+		if err != nil {
+			return err
+		}
+		index = row.InterfaceIndex
+	}
+	fam := winipcfg.AddressFamily(windows.AF_INET)
+	if strings.HasSuffix(network, "6") {
+		fam = windows.AF_INET6
+	}
+	var serr error
+	if err := rc.Control(func(fd uintptr) { serr = winnet.SetUnicastInterface(windows.Handle(fd), fam, index) }); err != nil {
+		return err
+	}
+	return serr
+}
+
 func adapterLUID(info UpInfo) (winipcfg.LUID, error) {
 	if info.DevIndex > 0 {
 		if luid, err := winipcfg.LUIDFromIndex(uint32(info.DevIndex)); err == nil {
@@ -409,6 +514,10 @@ func (p *winPlatform) Close() {
 	if p.dnsLUID != 0 {
 		_ = p.dnsLUID.FlushDNS(windows.AF_INET)
 		p.dnsLUID = 0
+	}
+	if p.metricLUID != 0 {
+		restoreMetric(p.metricLUID)
+		p.metricLUID = 0
 	}
 	p.vpnIndex.Store(0)
 	for _, r := range p.routes {

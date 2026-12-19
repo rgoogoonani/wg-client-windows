@@ -55,24 +55,41 @@ func newGameState(dataDir string, client *http.Client) *gameState {
 }
 
 // errConnectFirst is returned for profiles that can only be measured while
-// connected (OpenVPN).
+// connected (OpenVPN, when test connections are not available).
 var errConnectFirst = rpcErr("connect_required", "connect to this profile first to test it")
+
+// liveProber returns a prober through the active connection when it is
+// the given profile's.
+func (c *Core) liveProber(id string) gameping.Prober {
+	if conn, active := c.Manager.ActiveConn(); conn != nil && active == id && c.Manager.Status().State == tunnel.StateConnected {
+		return gameping.ProberFor(conn)
+	}
+	return nil
+}
 
 // profileProber returns a prober through the given profile: the live
 // connection when it is the active one, otherwise a temporary user space
-// tunnel (AmneziaWG / WireGuard only). release must be called when done.
+// tunnel (AmneziaWG / WireGuard) or OpenVPN test connection. release must
+// be called when done.
 func (c *Core) profileProber(ctx context.Context, id string) (p gameping.Prober, release func(), err error) {
-	if conn, active := c.Manager.ActiveConn(); conn != nil && active == id && c.Manager.Status().State == tunnel.StateConnected {
-		if p := gameping.ProberFor(conn); p != nil {
-			return p, func() {}, nil
-		}
+	if p := c.liveProber(id); p != nil {
+		return p, func() {}, nil
 	}
 	parsed, err := c.parsedProfile(id)
 	if err != nil {
 		return nil, nil, err
 	}
 	if parsed.WG == nil {
-		return nil, nil, errConnectFirst
+		conn, release, err := c.startOVPNProbe(ctx, id, parsed)
+		if err != nil {
+			return nil, nil, err
+		}
+		pr := gameping.ProberFor(conn)
+		if pr == nil {
+			release()
+			return nil, nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "the test connection has no address")
+		}
+		return pr, release, nil
 	}
 	t, err := awg.NewNetTunnel(ctx, parsed.WG, awg.NetTunnelOptions{AfterUp: ProbeAfterUp})
 	if err != nil {
@@ -101,6 +118,16 @@ func warmUp(ctx context.Context, t *awg.NetTunnel) error {
 		return ctx.Err()
 	}
 	return tunnel.Errorf(tunnel.CodeNoHandshake, "the server did not answer (no handshake)")
+}
+
+// isOVPNTest reports whether measuring a profile starts an OpenVPN test
+// connection.
+func (c *Core) isOVPNTest(id string) bool {
+	if c.opts.ProbeOVPN == nil || c.liveProber(id) != nil {
+		return false
+	}
+	p, err := c.Store.Get(id)
+	return err == nil && p.Protocol == config.ProtoOpenVPN
 }
 
 func (c *Core) parsedProfile(id string) (*config.Parsed, error) {
@@ -140,7 +167,7 @@ func (c *Core) startGameJob(fn func(ctx context.Context)) {
 	if c.games.cancel != nil {
 		c.games.cancel()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	c.games.cancel = cancel
 	c.games.mu.Unlock()
 	go func() {
@@ -191,12 +218,15 @@ func (c *Core) gameTest(ctx context.Context, p GameTestParams) (map[string]any, 
 			wg.Add(1)
 			go func(id string) {
 				defer wg.Done()
-				select {
-				case sem <- struct{}{}:
-				case <-ctx.Done():
-					return
+				// OpenVPN test connections wait for their own slots.
+				if !c.isOVPNTest(id) {
+					select {
+					case sem <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+					defer func() { <-sem }()
 				}
-				defer func() { <-sem }()
 				pr, release, err := c.profileProber(ctx, id)
 				if err != nil {
 					code := tunnel.ErrorCode(err)

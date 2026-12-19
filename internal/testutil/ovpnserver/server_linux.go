@@ -46,6 +46,8 @@ type Options struct {
 	Proto string
 	// Auth makes the server require User / Password.
 	Auth bool
+	// Push lists options pushed to clients.
+	Push []string
 }
 
 func run(t testing.TB, args ...string) {
@@ -110,7 +112,7 @@ func Start(t testing.TB, o Options) *Server {
 	s.serveHTTP(t)
 
 	dir := t.TempDir()
-	so := ServerOptions{Port: s.Port, Proto: o.Proto, Subnet: fmt.Sprintf("10.98.%d.0 255.255.255.0", octet)}
+	so := ServerOptions{Port: s.Port, Proto: o.Proto, Subnet: fmt.Sprintf("10.98.%d.0 255.255.255.0", octet), Push: o.Push}
 	if o.Auth {
 		expected := filepath.Join(dir, "expected")
 		if err := os.WriteFile(expected, []byte(s.User+"\n"+s.Password+"\n"), 0o600); err != nil {

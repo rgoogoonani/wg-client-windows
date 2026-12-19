@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { en } from "./en";
 import { fa } from "./fa";
-import { digits, errorText, local, setLang, t } from "./index";
+import { digits, errorText, local, problemText, setLang, t } from "./index";
 
 afterEach(() => setLang("fa"));
 
@@ -38,6 +38,14 @@ describe("helpers", () => {
     expect(errorText(undefined, "boom")).toBe("boom");
     expect(errorText("no-such-code", "boom")).toBe("boom");
     expect(errorText("no-such-code")).toBe(en["err.unknown"]);
+  });
+
+  it("explains only the test failures the user can fix", () => {
+    setLang("en");
+    expect(problemText("auth_failed")).toBe(en["err.auth_failed"]);
+    expect(problemText("credentials_required")).toBe(en["err.credentials_required"]);
+    expect(problemText("no_handshake")).toBeUndefined();
+    expect(problemText(undefined)).toBeUndefined();
   });
 
   it("picks the localized data text", () => {
