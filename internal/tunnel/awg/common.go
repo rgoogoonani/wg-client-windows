@@ -79,14 +79,14 @@ func pickAddr(addrs []netip.Addr) (netip.Addr, bool) {
 	return v6, v6.IsValid()
 }
 
-func dohLookup(ctx context.Context, server, host string) (netip.Addr, error) {
+func dohLookup(ctx context.Context, client *http.Client, server, host string) (netip.Addr, error) {
 	for _, typ := range []string{"A", "AAAA"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"?name="+host+"&type="+typ, nil)
 		if err != nil {
 			return netip.Addr{}, err
 		}
 		req.Header.Set("Accept", "application/dns-json")
-		resp, err := HTTPClientForDoH.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			return netip.Addr{}, err
 		}
@@ -134,7 +134,7 @@ func Resolve(ctx context.Context, host string) (netip.Addr, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		if a, derr := dohLookup(ctx, s, host); derr == nil {
+		if a, derr := dohLookup(ctx, HTTPClientForDoH, s, host); derr == nil {
 			return a, nil
 		}
 	}
@@ -142,6 +142,24 @@ func Resolve(ctx context.Context, host string) (netip.Addr, error) {
 		err = errors.New("the server name resolved to a blocked address")
 	}
 	return netip.Addr{}, tunnel.Errorf(tunnel.CodeResolveFailed, "cannot find the server %q: %v", host, err)
+}
+
+// ResolveVia resolves a host using DNS-over-HTTPS through the given client
+// first (used when the system resolver is routed into a broken tunnel), then
+// the system resolver.
+func ResolveVia(ctx context.Context, host string, client *http.Client) (netip.Addr, error) {
+	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return a.Unmap(), nil
+	}
+	for _, s := range DoHServers {
+		if ctx.Err() != nil {
+			break
+		}
+		if a, err := dohLookup(ctx, client, s, host); err == nil {
+			return a, nil
+		}
+	}
+	return Resolve(ctx, host)
 }
 
 // ResolvePeers resolves all peer endpoints of a config.

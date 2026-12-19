@@ -1,0 +1,283 @@
+//go:build windows
+
+/* SPDX-License-Identifier: MIT
+ *
+ * Copyright (C) 2019-2021 WireGuard LLC. All Rights Reserved.
+ * Copyright (C) 2026 WG Client authors.
+ *
+ * Adapted from wireguard-windows / amneziawg-windows tunnel helpers.
+ */
+
+// Package winnet configures Windows network interfaces: addresses, routes,
+// DNS and MTU, and tracks the physical default route.
+package winnet
+
+import (
+	"crypto/sha256"
+	"errors"
+	"net/netip"
+	"sort"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
+)
+
+// Route is a route added on the tunnel interface.
+type Route struct {
+	Dst    netip.Prefix
+	Metric uint32
+}
+
+// Spec describes how a tunnel interface is configured.
+type Spec struct {
+	Addresses []netip.Prefix
+	Routes    []Route
+	DNS       []netip.Addr
+	DNSSearch []string
+	MTU       int
+	// LowestMetric gives the interface metric 0 so its DNS servers and
+	// routes win over the physical network.
+	LowestMetric bool
+}
+
+func familyOf(a netip.Addr) winipcfg.AddressFamily {
+	if a.Is4() {
+		return windows.AF_INET
+	}
+	return windows.AF_INET6
+}
+
+// cleanupStaleAddresses removes our addresses from disconnected interfaces
+// (left over after a crash) so that they can be assigned again.
+func cleanupStaleAddresses(family winipcfg.AddressFamily, addrs []netip.Prefix) {
+	if len(addrs) == 0 {
+		return
+	}
+	want := map[netip.Prefix]bool{}
+	for _, a := range addrs {
+		want[a] = true
+	}
+	ifaces, err := winipcfg.GetAdaptersAddresses(family, winipcfg.GAAFlagDefault)
+	if err != nil {
+		return
+	}
+	for _, iface := range ifaces {
+		if iface.OperStatus == winipcfg.IfOperStatusUp {
+			continue
+		}
+		for a := iface.FirstUnicastAddress; a != nil; a = a.Next {
+			ip, ok := netip.AddrFromSlice(a.Address.IP())
+			if !ok {
+				continue
+			}
+			p := netip.PrefixFrom(ip.Unmap(), int(a.OnLinkPrefixLength))
+			if want[p] {
+				_ = iface.LUID.DeleteIPAddress(p)
+			}
+		}
+	}
+}
+
+// Configure applies spec to one address family of the interface.
+func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) error {
+	var addrs []netip.Prefix
+	for _, a := range spec.Addresses {
+		if familyOf(a.Addr()) == family {
+			addrs = append(addrs, a)
+		}
+	}
+	err := luid.SetIPAddressesForFamily(family, addrs)
+	if errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
+		cleanupStaleAddresses(family, addrs)
+		err = luid.SetIPAddressesForFamily(family, addrs)
+	}
+	if err != nil {
+		return err
+	}
+
+	seen := map[netip.Prefix]bool{}
+	var routes []*winipcfg.RouteData
+	if len(addrs) > 0 {
+		sorted := append([]Route(nil), spec.Routes...)
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i].Dst.String() < sorted[j].Dst.String() })
+		for _, r := range sorted {
+			if familyOf(r.Dst.Addr()) != family || seen[r.Dst.Masked()] {
+				continue
+			}
+			seen[r.Dst.Masked()] = true
+			nh := netip.IPv4Unspecified()
+			if family == windows.AF_INET6 {
+				nh = netip.IPv6Unspecified()
+			}
+			routes = append(routes, &winipcfg.RouteData{Destination: r.Dst.Masked(), NextHop: nh, Metric: r.Metric})
+		}
+	}
+	if err := luid.SetRoutesForFamily(family, routes); err != nil {
+		return err
+	}
+
+	ipif, err := luid.IPInterface(family)
+	if err != nil {
+		return err
+	}
+	if spec.MTU > 0 {
+		ipif.NLMTU = uint32(spec.MTU)
+	}
+	if spec.LowestMetric {
+		ipif.UseAutomaticMetric = false
+		ipif.Metric = 0
+	}
+	if family == windows.AF_INET6 {
+		ipif.DadTransmits = 0
+		ipif.RouterDiscoveryBehavior = winipcfg.RouterDiscoveryDisabled
+	}
+	if err := ipif.Set(); err != nil {
+		return err
+	}
+	var dns []netip.Addr
+	for _, d := range spec.DNS {
+		if familyOf(d) == family {
+			dns = append(dns, d)
+		}
+	}
+	return luid.SetDNS(family, dns, spec.DNSSearch)
+}
+
+// Flush removes everything we configured from an interface.
+func Flush(luid winipcfg.LUID) {
+	for _, f := range []winipcfg.AddressFamily{windows.AF_INET, windows.AF_INET6} {
+		_ = luid.FlushRoutes(f)
+		_ = luid.FlushIPAddresses(f)
+		_ = luid.FlushDNS(f)
+	}
+}
+
+// DefaultInterface returns the interface with the best default route,
+// ignoring the given LUIDs (our own tunnels). Index 0 means none.
+func DefaultInterface(family winipcfg.AddressFamily, exclude ...winipcfg.LUID) (uint32, winipcfg.LUID, error) {
+	r, err := winipcfg.GetIPForwardTable2(family)
+	if err != nil {
+		return 0, 0, err
+	}
+	skip := map[winipcfg.LUID]bool{}
+	for _, l := range exclude {
+		skip[l] = true
+	}
+	lowest := ^uint32(0)
+	var index uint32
+	var luid winipcfg.LUID
+	for i := range r {
+		if r[i].DestinationPrefix.PrefixLength != 0 || skip[r[i].InterfaceLUID] {
+			continue
+		}
+		ifrow, err := r[i].InterfaceLUID.Interface()
+		if err != nil || ifrow.OperStatus != winipcfg.IfOperStatusUp {
+			continue
+		}
+		iface, err := r[i].InterfaceLUID.IPInterface(family)
+		if err != nil {
+			continue
+		}
+		if r[i].Metric+iface.Metric < lowest {
+			lowest = r[i].Metric + iface.Metric
+			index = r[i].InterfaceIndex
+			luid = r[i].InterfaceLUID
+		}
+	}
+	return index, luid, nil
+}
+
+// DefaultRouteWatcher calls onChange (debounced) whenever the default route
+// or interface parameters change, and once immediately.
+type DefaultRouteWatcher struct {
+	cbs   []winipcfg.ChangeCallback
+	mu    sync.Mutex
+	timer *time.Timer
+	first time.Time
+	fn    func()
+}
+
+// WatchDefaultRoute starts a watcher.
+func WatchDefaultRoute(onChange func()) (*DefaultRouteWatcher, error) {
+	w := &DefaultRouteWatcher{fn: onChange}
+	w.timer = time.AfterFunc(time.Hour, w.fire)
+	w.timer.Stop()
+	bump := func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.timer.Reset(150 * time.Millisecond)
+		if w.first.IsZero() {
+			w.first = time.Now()
+		} else if time.Since(w.first) > 2*time.Second {
+			w.first = time.Time{}
+			w.timer.Stop()
+			go w.fn()
+		}
+	}
+	cbr, err := winipcfg.RegisterRouteChangeCallback(func(_ winipcfg.MibNotificationType, route *winipcfg.MibIPforwardRow2) {
+		if route != nil && route.DestinationPrefix.PrefixLength == 0 {
+			bump()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	cbi, err := winipcfg.RegisterInterfaceChangeCallback(func(t winipcfg.MibNotificationType, _ *winipcfg.MibIPInterfaceRow) {
+		if t == winipcfg.MibParameterNotification {
+			bump()
+		}
+	})
+	if err != nil {
+		cbr.Unregister()
+		return nil, err
+	}
+	w.cbs = []winipcfg.ChangeCallback{cbr, cbi}
+	onChange()
+	return w, nil
+}
+
+func (w *DefaultRouteWatcher) fire() {
+	w.mu.Lock()
+	w.first = time.Time{}
+	w.mu.Unlock()
+	w.fn()
+}
+
+// Close stops the watcher.
+func (w *DefaultRouteWatcher) Close() {
+	for _, cb := range w.cbs {
+		_ = cb.Unregister()
+	}
+	w.timer.Stop()
+}
+
+// InterfaceReady waits until Windows has created the IP interface of luid
+// for both families (or the timeout passes).
+func InterfaceReady(luid winipcfg.LUID, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		_, e4 := luid.IPInterface(windows.AF_INET)
+		_, e6 := luid.IPInterface(windows.AF_INET6)
+		if e4 == nil && e6 == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// GUIDFor derives a stable adapter GUID from a name so Windows keeps
+// treating the adapter as the same network across connections (no repeated
+// "new network" prompts).
+func GUIDFor(name string) *windows.GUID {
+	h := sha256.Sum256([]byte("wg-client adapter v1|" + name))
+	g := &windows.GUID{
+		Data1: uint32(h[0])<<24 | uint32(h[1])<<16 | uint32(h[2])<<8 | uint32(h[3]),
+		Data2: uint16(h[4])<<8 | uint16(h[5]),
+		Data3: (uint16(h[6])<<8|uint16(h[7]))&0x0fff | 0x4000,
+	}
+	copy(g.Data4[:], h[8:16])
+	g.Data4[0] = g.Data4[0]&0x3f | 0x80
+	return g
+}
