@@ -232,6 +232,14 @@ export default function GamesPage() {
       saveSettings({ gaming: { ...settings.gaming, gameId: game.id, regionId: region.id } });
   };
 
+  // "Find the best config" on the home page opens this page and starts the test.
+  const autoRun = useStore((s) => s.autoGameTest);
+  useEffect(() => {
+    if (!autoRun || !game || !region || test.running) return;
+    setState({ autoGameTest: false });
+    run();
+  }, [autoRun, game?.id, region?.id]);
+
   if (!games) {
     return (
       <div className="page">

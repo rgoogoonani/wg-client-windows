@@ -59,7 +59,7 @@ func TestTrayNotification(t *testing.T) {
 		t.Fatalf("%q %q", title, body)
 	}
 	_, body = s.notification(raw(map[string]any{"kind": "failover", "data": map[string]string{"from": "a", "to": "b"}}), func(id string) string { return map[string]string{"b": "Turkey"}[id] })
-	if body != "کانفیگ قبلی کار نکرد؛ به «Turkey» رفتیم" {
+	if body != "کانفیگ قبلی کار نکرد؛ به «Turkey» وصل شدید" {
 		t.Fatalf("%q", body)
 	}
 	s.lang = "en"

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, Plus, Power, ShieldCheck, Sparkles, Sun, Database } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, Plus, Power, ShieldCheck, Sparkles, Sun, Database, Trophy } from "lucide-react";
 import { useState } from "react";
 import type { Game, Profile, Settings } from "../api/types";
 import { LineChart, Legend } from "../components/Chart";
@@ -6,7 +6,7 @@ import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
 import { errorText, lang, local, t } from "../i18n";
 import { axisUnit, bytesParts, duration, ms as fmtMs, rate, rateParts, tick } from "../lib/format";
-import { act, connect, disconnect, getState, saveSettings, smartConnect, useStore } from "../store";
+import { act, connect, disconnect, findBestForGame, getState, saveSettings, smartConnect, useStore } from "../store";
 
 function ConnectOrb() {
   const status = useStore((s) => s.status);
@@ -213,6 +213,10 @@ function ModeCard() {
             <span style={{ flex: 1 }}>{t("mode.includeDiscord")}</span>
             <Toggle on={g.includeDiscord} onChange={(v) => apply("gaming", { ...g, includeDiscord: v })} />
           </div>
+          <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={findBestForGame}>
+            <Trophy size={15} />
+            {t("mode.findBest")}
+          </button>
         </div>
       )}
     </Glass>

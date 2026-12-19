@@ -6,13 +6,17 @@
 # Output in dist/: WGClient-$VERSION-setup.exe, the OpenVPN source archive it
 # bundles (GPL) and SHA256SUMS.txt.
 #
-# Needs: go, node/npm, makensis (nsis), msiextract (msitools), osslsigncode,
-# unzip, curl. On Ubuntu: apt-get install nsis msitools osslsigncode unzip.
+# Needs: go, node/npm, makensis (nsis), msiextract (msitools), gpg, unzip,
+# curl. On Ubuntu: apt-get install nsis msitools gnupg unzip.
 #
-# Downloads Wintun and the OpenVPN MSI unless WINTUN_ZIP / OPENVPN_MSI point
-# at local copies. Wintun is checked against a pinned SHA-256; OpenVPN does
-# not publish hashes, so its MSI must carry a valid Authenticode signature
-# from OpenVPN Inc.
+# Downloads Wintun, the OpenVPN MSI and the OpenVPN source unless WINTUN_ZIP,
+# OPENVPN_MSI and OPENVPN_SRC point at local copies. Every download is checked
+# against a pinned SHA-256. The OpenVPN pins were taken from files whose
+# OpenPGP signatures verified against the OpenVPN security key
+# (openvpn-security-key.asc). To move to another OpenVPN version, set
+# OPENVPN_VERSION and empty OPENVPN_SHA256 / OPENVPN_SRC_SHA256: the script
+# then verifies the .asc signatures with that key and prints the new hashes
+# to pin.
 set -euo pipefail
 
 : "${VERSION:?set VERSION, for example VERSION=1.0.0}"
@@ -20,13 +24,16 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE="$ROOT/packaging/windows"
 WORK=${WORK:-"$ROOT/build/windows"}
 DIST=${DIST:-"$ROOT/dist"}
-CAFILE=${CAFILE:-/etc/ssl/certs/ca-certificates.crt}
 
 WINTUN_URL=${WINTUN_URL:-https://www.wintun.net/builds/wintun-0.14.1.zip}
 WINTUN_SHA256=${WINTUN_SHA256:-07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51}
 OPENVPN_VERSION=${OPENVPN_VERSION:-2.7.10}
 OPENVPN_URL=${OPENVPN_URL:-https://swupdate.openvpn.org/community/releases/OpenVPN-${OPENVPN_VERSION}-I001-amd64.msi}
 OPENVPN_SRC_URL=${OPENVPN_SRC_URL:-https://swupdate.openvpn.org/community/releases/openvpn-${OPENVPN_VERSION}.tar.gz}
+# 2.7.10, verified 2026-12-19 (signed by subkey 33DA8C9EAE0EAE8C73172C10822F6DF096D04874).
+OPENVPN_SHA256=${OPENVPN_SHA256-77b20c83628280422ca04d8979ff61e5871592283231b258eec63afd1e8f3bc3}
+OPENVPN_SRC_SHA256=${OPENVPN_SRC_SHA256-0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63}
+OPENVPN_KEY_FPR=F554A3687412CFFEBDEFE0A312F5F7B42F2B01E7
 
 # Windows version resources and NSIS want four numbers.
 NUMERIC=$(printf '%s' "$VERSION" | sed -E 's/^v//; s/[-+].*$//')
@@ -37,7 +44,7 @@ fi
 QUAD="$NUMERIC.0"
 
 need() { command -v "$1" >/dev/null || { echo "missing tool: $1" >&2; exit 1; }; }
-for t in go npm makensis msiextract osslsigncode unzip curl sha256sum; do need "$t"; done
+for t in go npm makensis msiextract gpg unzip curl sha256sum; do need "$t"; done
 
 log() { printf '\n== %s\n' "$*"; }
 
@@ -51,24 +58,29 @@ fetch() { # fetch <url-or-path> <dest>
   if [[ -f "$1" ]]; then cp "$1" "$2"; else curl -fsSL --retry 3 -o "$2" "$1"; fi
 }
 
-# verify_signed <file> <expected signer CN>
-verify_signed() {
-  local out
-  if ! out=$(osslsigncode verify -CAfile "$CAFILE" -TSA-CAfile "$CAFILE" ${SIGN_VERIFY_FLAGS:-} -in "$1" 2>&1); then
-    echo "$out" >&2
-    echo "signature check failed for $1" >&2
+# check <file> <pinned sha256 or empty> <signature url>: the pinned hash when
+# there is one, else an OpenPGP signature by the OpenVPN security key.
+check() {
+  local got
+  got=$(sha256sum "$1" | cut -d' ' -f1)
+  if [[ -n "$2" ]]; then
+    [[ "$got" == "$2" ]] || { echo "$(basename "$1"): SHA-256 $got, expected $2" >&2; exit 1; }
+    echo "$(basename "$1"): SHA-256 matches the pin"
+    return
+  fi
+  local gnupg status
+  gnupg=$(mktemp -d)
+  GNUPGHOME="$gnupg" gpg -q --batch --import "$HERE/openvpn-security-key.asc" 2>/dev/null
+  fetch "$3" "$1.asc"
+  status=$(GNUPGHOME="$gnupg" gpg --batch --status-fd 1 --verify "$1.asc" "$1" 2>/dev/null || true)
+  rm -rf "$gnupg"
+  # VALIDSIG's last field is the primary key's fingerprint.
+  if ! grep -Eq "^\[GNUPG:\] VALIDSIG .* $OPENVPN_KEY_FPR\$" <<<"$status"; then
+    echo "$status" >&2
+    echo "$(basename "$1"): no valid signature by the OpenVPN security key" >&2
     exit 1
   fi
-  # The leaf certificate is the first subject after "Signer's certificate".
-  local cn
-  cn=$(awk '/Signer.s certificate:/{f=1} f&&/Subject:/{print; exit}' <<<"$out" |
-    sed -nE 's/.*CN ?= ?([^/,]*).*/\1/p')
-  if ! grep -q "Signature verification: ok" <<<"$out" || [[ "$cn" != "$2" ]]; then
-    echo "$out" >&2
-    echo "$1 is not signed by $2" >&2
-    exit 1
-  fi
-  echo "$(basename "$1"): signed by $2"
+  echo "$(basename "$1"): signed by the OpenVPN security key; pin SHA-256 $got"
 }
 
 log "Frontend"
@@ -96,7 +108,7 @@ cp "$WORK/wintun/wintun/LICENSE.txt" "$STAGE/licenses/wintun/LICENSE.txt"
 
 log "OpenVPN $OPENVPN_VERSION"
 fetch "${OPENVPN_MSI:-$OPENVPN_URL}" "$WORK/dl/openvpn.msi"
-verify_signed "$WORK/dl/openvpn.msi" "OpenVPN Inc."
+check "$WORK/dl/openvpn.msi" "$OPENVPN_SHA256" "${OPENVPN_MSI_ASC:-$OPENVPN_URL.asc}"
 msiextract -C "$WORK/openvpn" "$WORK/dl/openvpn.msi" >/dev/null
 ovpn_exe=$(find "$WORK/openvpn" -type f -iname openvpn.exe | head -n1)
 [[ -n "$ovpn_exe" ]] || { echo "openvpn.exe not found in the MSI" >&2; exit 1; }
@@ -122,8 +134,9 @@ find "$WORK/openvpn" -type f \( -iname 'COPYING*' -o -iname 'license*' -o -iname
   -exec cp {} "$STAGE/licenses/openvpn/" \;
 
 # OpenVPN is GPL-2.0: every release carries its source next to the setup.
-fetch "${OPENVPN_SRC:-$OPENVPN_SRC_URL}" "$DIST/openvpn-$OPENVPN_VERSION.tar.gz"
-tar -tzf "$DIST/openvpn-$OPENVPN_VERSION.tar.gz" >/dev/null
+fetch "${OPENVPN_SRC:-$OPENVPN_SRC_URL}" "$WORK/dl/openvpn-$OPENVPN_VERSION.tar.gz"
+check "$WORK/dl/openvpn-$OPENVPN_VERSION.tar.gz" "$OPENVPN_SRC_SHA256" "${OPENVPN_SRC_ASC:-$OPENVPN_SRC_URL.asc}"
+cp "$WORK/dl/openvpn-$OPENVPN_VERSION.tar.gz" "$DIST/"
 
 log "Licenses"
 "$HERE/licenses.sh" "$STAGE/licenses"

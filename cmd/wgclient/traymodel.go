@@ -19,7 +19,7 @@ var trayText = map[string]map[string]string{
 		"error":        "اتصال ناموفق",
 		"connect":      "اتصال",
 		"disconnect":   "قطع اتصال",
-		"smart":        "اتصال هوشمند (سریع‌ترین)",
+		"smart":        "اتصال هوشمند",
 		"configs":      "کانفیگ‌ها",
 		"open":         "باز کردن WG Client",
 		"quit":         "خروج",
@@ -30,7 +30,7 @@ var trayText = map[string]map[string]string{
 		"n.disconnected": "اتصال «%s» قطع شد",
 		"n.quota80":      "۸۰٪ حجم «%s» مصرف شد",
 		"n.quota100":     "حجم «%s» تمام شد",
-		"n.failover":     "کانفیگ قبلی کار نکرد؛ به «%s» رفتیم",
+		"n.failover":     "کانفیگ قبلی کار نکرد؛ به «%s» وصل شدید",
 	},
 	"en": {
 		"connected":    "Connected",

@@ -60,6 +60,7 @@ export interface State {
   toasts: Toast[];
   speed: { t: number; rx: number; tx: number }[]; // last 60 s of rates
   dragging: boolean;
+  autoGameTest: boolean; // start the game test when the Games page opens
 }
 
 const initialStatus: Status = { state: "disconnected", rx: 0, tx: 0, rxRate: 0, txRate: 0, split: false, killSwitch: false };
@@ -81,6 +82,7 @@ let state: State = {
   toasts: [],
   speed: [],
   dragging: false,
+  autoGameTest: false,
 };
 
 function pageFromHash(): Page {
@@ -144,6 +146,12 @@ export function go(page: Page) {
 }
 
 // ---- data loading ----------------------------------------------------------
+
+/** Opens the game test and starts it for the game chosen for gaming mode. */
+export function findBestForGame() {
+  setState({ autoGameTest: true });
+  go("games");
+}
 
 export async function loadProfiles() {
   try {
