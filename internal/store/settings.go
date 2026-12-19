@@ -95,10 +95,11 @@ func DefaultSettings() Settings {
 		Notifications: true,
 		CheckUpdates:  true,
 		CustomDNS:     []string{"1.1.1.1", "8.8.8.8"},
-		Split:         SplitTunnel{Mode: SplitOff, BypassIranDomains: true},
+		Split:         SplitTunnel{Mode: SplitOff, BypassIranDomains: true, BypassIranIPs: true},
 		Mode:          ModeEveryday,
 		Gaming:        Gaming{IncludeDiscord: true, PauseBackground: true, QuietNotifications: true},
 		Failover:      true,
+		AutoConnect:   false,
 	}
 }
 

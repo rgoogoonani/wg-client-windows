@@ -9,11 +9,13 @@ import (
 	"bufio"
 	"bytes"
 	_ "embed"
+	"fmt"
 	"net/netip"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
@@ -153,6 +155,27 @@ var (
 func IranBundled() *PrefixSet {
 	iranOnce.Do(func() { iranSet = NewPrefixSet(ParsePrefixList(iranBundled)) })
 	return iranSet
+}
+
+var iranCurrent atomic.Pointer[PrefixSet]
+
+// Iran returns the Iranian ranges in use (downloaded or bundled).
+func Iran() *PrefixSet {
+	if s := iranCurrent.Load(); s != nil {
+		return s
+	}
+	return IranBundled()
+}
+
+// SetIran installs a newer list of Iranian ranges. Lists that are clearly
+// truncated (fewer than 500 ranges) are refused.
+func SetIran(b []byte) (int, error) {
+	s := NewPrefixSet(ParsePrefixList(b))
+	if s.Len() < 500 {
+		return 0, fmt.Errorf("the Iran IP list has only %d ranges", s.Len())
+	}
+	iranCurrent.Store(s)
+	return s.Len(), nil
 }
 
 // Rules decide the route of each flow.

@@ -122,6 +122,7 @@ func New(opts Options) (*Core, error) {
 // Start begins background work and performs the auto-connect.
 func (c *Core) Start() {
 	c.Log.Logf("%s %s service starting on %s/%s", app.Name, app.Version, runtime.GOOS, runtime.GOARCH)
+	c.loadIranList()
 	c.Manager.Start()
 	c.subs.start()
 	go c.refreshGamesLoop(c.stopLoops)
@@ -163,6 +164,37 @@ func (c *Core) Stop() {
 func (c *Core) backgroundPaused() bool {
 	s := c.Settings.Get()
 	return s.Mode == store.ModeGaming && s.Gaming.PauseBackground && c.Manager.Status().State == tunnel.StateConnected
+}
+
+func usesSplit(s store.Settings) bool {
+	return s.Split.Mode == store.SplitInclude || s.Split.Mode == store.SplitExclude || s.Split.BypassIranIPs
+}
+
+// settingsChanged applies routing changes to a live connection: rules of
+// the split engine are swapped in place, anything else reconnects.
+func (c *Core) settingsChanged(old, cur store.Settings) {
+	conn, id := c.Manager.ActiveConn()
+	if conn == nil {
+		return
+	}
+	routing := func(s store.Settings) string {
+		b, _ := json.Marshal([]any{s.KillSwitch, s.BlockIPv6, s.AllowLAN, s.CustomDNS, s.UseCustomDNS, s.MTUOverride, usesSplit(s)})
+		return string(b)
+	}
+	splitJSON := func(s store.Settings) string { b, _ := json.Marshal(s.Split); return string(b) }
+	if routing(old) == routing(cur) {
+		if splitJSON(old) != splitJSON(cur) {
+			if r, ok := conn.(interface{ SetRules(*tunnel.Request) }); ok {
+				r.SetRules(&tunnel.Request{ProfileID: id, Settings: cur})
+				c.Log.Logf("split tunnel rules updated")
+			}
+		}
+		return
+	}
+	c.Log.Logf("routing settings changed; reconnecting")
+	if err := c.Manager.Connect(id); err != nil {
+		c.Log.Logf("reconnect failed: %v", err)
+	}
 }
 
 // RPCError is returned to the UI with a stable code.
@@ -496,6 +528,7 @@ func (c *Core) registerMethods() {
 				return store.Settings{}, err
 			}
 			c.Bus.Publish("settings", saved)
+			c.settingsChanged(cur, saved)
 			return saved, nil
 		}),
 		"probe.run": typed(func(ctx context.Context, p idsParam) (empty, error) {

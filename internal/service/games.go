@@ -360,6 +360,9 @@ func (c *Core) refreshGamesLoop(stop <-chan struct{}) {
 				c.Log.Logf("game list updated to %s", c.games.catalog.Info().Updated)
 				c.Bus.Publish("games", nil)
 			}
+			if err := c.refreshIranList(ctx); err != nil {
+				c.Log.Logf("Iran IP list update failed: %v", err)
+			}
 			cancel()
 		}
 		t.Reset(24 * time.Hour)

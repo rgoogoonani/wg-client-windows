@@ -63,7 +63,9 @@ func (c *Core) applyMode(ctx context.Context, p ModeParams) (store.Settings, err
 	case store.ModeEveryday:
 		s.Mode = store.ModeEveryday
 		s.Split = store.SplitTunnel{Mode: store.SplitOff, Apps: s.Split.Apps, BypassIranDomains: true, BypassIranIPs: true}
-		s.KillSwitch = true
+		// The kill switch stays a separate choice: with failover a dead
+		// config is replaced quickly, and beginners read a blocked
+		// connection as "the internet is broken".
 		s.AutoConnect = true
 		s.AutoReconnect = true
 		s.Failover = true
@@ -102,11 +104,13 @@ func (c *Core) applyMode(ctx context.Context, p ModeParams) (store.Settings, err
 	default:
 		return s, rpcErr("bad_request", "unknown mode %q", p.Mode)
 	}
+	old := c.Settings.Get()
 	saved, err := c.Settings.Set(s)
 	if err != nil {
 		return saved, err
 	}
 	c.Bus.Publish("settings", saved)
+	c.settingsChanged(old, saved)
 	return saved, nil
 }
 

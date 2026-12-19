@@ -146,7 +146,7 @@ func TestGamesMonitorAndModes(t *testing.T) {
 		t.Fatal("background work should pause in gaming mode while connected")
 	}
 	h.call(t, "mode.apply", map[string]any{"mode": "everyday"}, &st)
-	if st.Mode != store.ModeEveryday || st.Split.Mode != store.SplitOff || !st.KillSwitch || !st.Split.BypassIranIPs || !st.Failover {
+	if st.Mode != store.ModeEveryday || st.Split.Mode != store.SplitOff || st.KillSwitch || !st.Split.BypassIranIPs || !st.Failover {
 		t.Fatalf("everyday settings = %+v", st)
 	}
 	err := h.client.Call(context.Background(), "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": ""}}, nil)
