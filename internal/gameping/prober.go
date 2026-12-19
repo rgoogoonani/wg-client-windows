@@ -95,7 +95,7 @@ func (p NetstackProber) Ping(ctx context.Context, ip netip.Addr, timeout time.Du
 	if err != nil {
 		return 0, err
 	}
-	start := time.Now()
+	watch := startWatch()
 	if _, err := pc.Write(req); err != nil {
 		return 0, err
 	}
@@ -106,7 +106,7 @@ func (p NetstackProber) Ping(ctx context.Context, ip netip.Addr, timeout time.Du
 			return 0, err
 		}
 		if matchEchoReply(v6, buf[:n], seq, data) {
-			return time.Since(start), nil
+			return watch.elapsed(), nil
 		}
 	}
 }
@@ -115,12 +115,12 @@ func (p NetstackProber) Ping(ctx context.Context, ip netip.Addr, timeout time.Du
 func (p NetstackProber) Connect(ctx context.Context, ap netip.AddrPort, timeout time.Duration) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	start := time.Now()
+	watch := startWatch()
 	c, err := p.Net.DialContextTCPAddrPort(ctx, ap)
 	if err != nil {
-		return time.Since(start), err
+		return watch.elapsed(), err
 	}
-	rtt := time.Since(start)
+	rtt := watch.elapsed()
 	c.Close()
 	return rtt, nil
 }
@@ -146,7 +146,7 @@ func udpRoundTrip(ctx context.Context, c net.Conn, timeout time.Duration) (time.
 	_ = c.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Now()) })
 	defer stop()
-	start := time.Now()
+	watch := startWatch()
 	if _, err := c.Write(echoPayload()); err != nil {
 		return 0, err
 	}
@@ -154,7 +154,7 @@ func udpRoundTrip(ctx context.Context, c net.Conn, timeout time.Duration) (time.
 	if _, err := c.Read(buf); err != nil {
 		return 0, err
 	}
-	return time.Since(start), nil
+	return watch.elapsed(), nil
 }
 
 // DirectProber probes with the operating system's network stack.
@@ -190,10 +190,10 @@ func (p DirectProber) Connect(ctx context.Context, ap netip.AddrPort, timeout ti
 	if p.LocalAddr.IsValid() && p.LocalAddr.Is4() == ap.Addr().Is4() {
 		d.LocalAddr = &net.TCPAddr{IP: p.LocalAddr.AsSlice()}
 	}
-	start := time.Now()
+	watch := startWatch()
 	c, err := d.DialContext(ctx, "tcp", ap.String())
 	if err != nil {
-		el := time.Since(start)
+		el := watch.elapsed()
 		// Windows retries a refused connect twice, 500 ms apart, unless
 		// fastRefuse took effect; such a slow refusal says nothing about
 		// the round trip.
@@ -202,7 +202,7 @@ func (p DirectProber) Connect(ctx context.Context, ap netip.AddrPort, timeout ti
 		}
 		return el, err
 	}
-	rtt := time.Since(start)
+	rtt := watch.elapsed()
 	c.Close()
 	return rtt, nil
 }

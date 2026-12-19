@@ -76,8 +76,17 @@ func osPing(ctx context.Context, src, ip netip.Addr, timeout time.Duration) (tim
 	}
 }
 
+// preciseRTT refines the whole milliseconds Windows reports with the
+// time the call took, when the two agree.
+func preciseRTT(ms uint32, el time.Duration) time.Duration {
+	rtt := time.Duration(ms) * time.Millisecond
+	if el >= rtt && el < rtt+time.Millisecond {
+		return el
+	}
+	return rtt
+}
+
 func sendEcho(src, ip netip.Addr, data, reply []byte, tmo uint32) (time.Duration, error) {
-	start := time.Now()
 	if ip.Is4() {
 		h, _, err := procIcmpCreateFile.Call()
 		if windows.Handle(h) == windows.InvalidHandle {
@@ -90,6 +99,7 @@ func sendEcho(src, ip netip.Addr, data, reply []byte, tmo uint32) (time.Duration
 			srcAddr = binary.LittleEndian.Uint32(b[:])
 		}
 		dst := ip.As4()
+		watch := startWatch()
 		n, _, _ := procIcmpSendEcho2Ex.Call(h, 0, 0, 0,
 			uintptr(srcAddr), uintptr(binary.LittleEndian.Uint32(dst[:])),
 			uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 0,
@@ -101,11 +111,7 @@ func sendEcho(src, ip netip.Addr, data, reply []byte, tmo uint32) (time.Duration
 		if head.Status != ipSuccess {
 			return 0, errTimeout(ip)
 		}
-		rtt := time.Duration(head.RoundTripTime) * time.Millisecond
-		if el := time.Since(start); head.RoundTripTime == 0 && el < time.Millisecond {
-			rtt = el
-		}
-		return rtt, nil
+		return preciseRTT(head.RoundTripTime, watch.elapsed()), nil
 	}
 	h, _, err := procIcmp6CreateFile.Call()
 	if windows.Handle(h) == windows.InvalidHandle {
@@ -119,6 +125,7 @@ func sendEcho(src, ip netip.Addr, data, reply []byte, tmo uint32) (time.Duration
 		srcSa.Addr = src.As16()
 	}
 	dstSa.Addr = ip.As16()
+	watch := startWatch()
 	n, _, _ := procIcmp6SendEcho2.Call(h, 0, 0, 0,
 		uintptr(unsafe.Pointer(&srcSa)), uintptr(unsafe.Pointer(&dstSa)),
 		uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 0,
@@ -132,7 +139,7 @@ func sendEcho(src, ip netip.Addr, data, reply []byte, tmo uint32) (time.Duration
 	if status != ipSuccess {
 		return 0, errTimeout(ip)
 	}
-	return time.Duration(binary.LittleEndian.Uint32(reply[32:36])) * time.Millisecond, nil
+	return preciseRTT(binary.LittleEndian.Uint32(reply[32:36]), watch.elapsed()), nil
 }
 
 const refusedRetryDelay = 450 * time.Millisecond

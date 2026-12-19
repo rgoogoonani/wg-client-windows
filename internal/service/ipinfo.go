@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 )
 
@@ -45,9 +46,9 @@ func CloudflareTrace(ctx context.Context, c tunnel.Conn) (ip, country string, la
 	if err != nil {
 		return "", "", 0, err
 	}
-	start := time.Now()
+	watch := gameping.StartStopwatch()
 	if _, err := get(); err == nil {
-		latency = time.Since(start)
+		latency = watch.Elapsed()
 	}
 	ip, country = m["ip"], m["loc"]
 	if ip == "" {

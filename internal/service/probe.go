@@ -66,11 +66,11 @@ func probeThrough(ctx context.Context, dial func(ctx context.Context, network, a
 		}
 		return ProbeResult{Error: "connected but no internet through the server", Kind: "real"}
 	}
-	start := time.Now()
+	watch := gameping.StartStopwatch()
 	if err := do(); err != nil {
 		return ProbeResult{Error: err.Error(), Kind: "real"}
 	}
-	r := ProbeResult{OK: true, LatencyMs: int(time.Since(start) / time.Millisecond), Kind: "real"}
+	r := ProbeResult{OK: true, LatencyMs: int(watch.Elapsed() / time.Millisecond), Kind: "real"}
 	if prober != nil {
 		q := gameping.MeasureRegion(ctx, prober, gameping.Region{ID: "internet", Targets: InternetTargets}, gameping.Options{MaxTargets: 1})
 		r.Quality = &q
@@ -174,7 +174,7 @@ func probeOVPN(ctx context.Context, ov *config.OVPNConfig) ProbeResult {
 		if r.Proto != "tcp" {
 			continue
 		}
-		start := time.Now()
+		watch := gameping.StartStopwatch()
 		d := net.Dialer{Timeout: 5 * time.Second}
 		c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(r.Host, strconv.Itoa(int(r.Port))))
 		if err != nil {
@@ -182,7 +182,7 @@ func probeOVPN(ctx context.Context, ov *config.OVPNConfig) ProbeResult {
 			continue
 		}
 		c.Close()
-		return ProbeResult{OK: true, LatencyMs: int(time.Since(start) / time.Millisecond), Kind: "tcp"}
+		return ProbeResult{OK: true, LatencyMs: int(watch.Elapsed() / time.Millisecond), Kind: "tcp"}
 	}
 	if lastErr != nil {
 		return ProbeResult{Error: lastErr.Error(), Kind: "tcp"}
