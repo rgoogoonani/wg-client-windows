@@ -53,20 +53,24 @@ jobs:
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          sum=$(cut -d' ' -f1 dist/*-setup.exe.sha256)
+          src=$(basename dist/openvpn-*.tar.gz)
+          OPENVPN_VERSION=$(basename "$src" .tar.gz | sed 's/^openvpn-//')
+          sum=$(grep -- '-setup.exe$' dist/SHA256SUMS.txt | cut -d' ' -f1)
           cat > notes.md <<EOF
           WG Client for Windows $VERSION (64-bit Windows 10 or 11).
 
           Download **WGClient-$VERSION-setup.exe**, run it and follow the steps.
 
           SHA-256: \`$sum\`
+
+          The setup includes OpenVPN $OPENVPN_VERSION (GPL-2.0, unmodified binaries signed by OpenVPN Inc.); its source is attached.
           EOF
       - name: Publish here
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          gh release create "windows-v$VERSION" dist/*-setup.exe dist/*.sha256 \
+          gh release create "windows-v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "WG Client for Windows $VERSION" --notes-file notes.md
       - name: Publish to wg-client
@@ -75,7 +79,7 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
         if: env.GH_TOKEN != ''
         run: |
-          gh release create "windows-v$VERSION" dist/*-setup.exe dist/*.sha256 \
+          gh release create "windows-v$VERSION" dist/* \
             --repo rgoogoonani/wg-client \
             --title "WG Client for Windows $VERSION" --notes-file notes.md
       - uses: actions/upload-artifact@v4

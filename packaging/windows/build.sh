@@ -3,7 +3,8 @@
 #
 #   VERSION=1.0.0 packaging/windows/build.sh
 #
-# Output: dist/WGClient-$VERSION-setup.exe (+ .sha256).
+# Output in dist/: WGClient-$VERSION-setup.exe, the OpenVPN source archive it
+# bundles (GPL) and SHA256SUMS.txt.
 #
 # Needs: go, node/npm, makensis (nsis), msiextract (msitools), osslsigncode,
 # unzip, curl. On Ubuntu: apt-get install nsis msitools osslsigncode unzip.
@@ -25,6 +26,7 @@ WINTUN_URL=${WINTUN_URL:-https://www.wintun.net/builds/wintun-0.14.1.zip}
 WINTUN_SHA256=${WINTUN_SHA256:-07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51}
 OPENVPN_VERSION=${OPENVPN_VERSION:-2.7.10}
 OPENVPN_URL=${OPENVPN_URL:-https://swupdate.openvpn.org/community/releases/OpenVPN-${OPENVPN_VERSION}-I001-amd64.msi}
+OPENVPN_SRC_URL=${OPENVPN_SRC_URL:-https://swupdate.openvpn.org/community/releases/openvpn-${OPENVPN_VERSION}.tar.gz}
 
 # Windows version resources and NSIS want four numbers.
 NUMERIC=$(printf '%s' "$VERSION" | sed -E 's/^v//; s/[-+].*$//')
@@ -40,6 +42,7 @@ for t in go npm makensis msiextract osslsigncode unzip curl sha256sum; do need "
 log() { printf '\n== %s\n' "$*"; }
 
 rm -rf "$WORK"
+rm -f "$DIST"/WGClient-*-setup.exe "$DIST"/openvpn-*.tar.gz "$DIST"/SHA256SUMS.txt
 STAGE="$WORK/stage"
 mkdir -p "$STAGE/openvpn" "$STAGE/drivers/ovpn-dco" "$STAGE/drivers/tap-windows6" \
   "$STAGE/licenses" "$WORK/dl" "$DIST"
@@ -118,6 +121,10 @@ mkdir -p "$STAGE/licenses/openvpn"
 find "$WORK/openvpn" -type f \( -iname 'COPYING*' -o -iname 'license*' -o -iname 'COPYRIGHT*' \) \
   -exec cp {} "$STAGE/licenses/openvpn/" \;
 
+# OpenVPN is GPL-2.0: every release carries its source next to the setup.
+fetch "${OPENVPN_SRC:-$OPENVPN_SRC_URL}" "$DIST/openvpn-$OPENVPN_VERSION.tar.gz"
+tar -tzf "$DIST/openvpn-$OPENVPN_VERSION.tar.gz" >/dev/null
+
 log "Licenses"
 "$HERE/licenses.sh" "$STAGE/licenses"
 
@@ -126,5 +133,5 @@ out="$DIST/WGClient-$VERSION-setup.exe"
 makensis -V2 -INPUTCHARSET UTF8 \
   -DVERSION="$VERSION" -DVIVERSION="$QUAD" -DSTAGE="$STAGE" -DOUTFILE="$out" \
   "$HERE/installer.nsi"
-(cd "$DIST" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
-ls -l "$out"
+(cd "$DIST" && sha256sum -- "$(basename "$out")" "openvpn-$OPENVPN_VERSION.tar.gz" > SHA256SUMS.txt)
+ls -l "$DIST"
