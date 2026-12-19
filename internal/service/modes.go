@@ -36,6 +36,23 @@ func (c *Core) presetApps(preset string) []store.AppRule {
 	return rulesFor(preset, names)
 }
 
+// gamingApps keeps the user's game programs: whole paths of programs or
+// folders, or file names, without duplicates.
+func gamingApps(in []store.AppRule) []store.AppRule {
+	seen := map[string]bool{}
+	var out []store.AppRule
+	for _, r := range in {
+		v := strings.TrimSpace(r.Value)
+		k := r.Kind + ":" + strings.ToLower(v)
+		if v == "" || seen[k] || (r.Kind != "exe" && r.Kind != "folder" && r.Kind != "name") {
+			continue
+		}
+		seen[k] = true
+		out = append(out, store.AppRule{Kind: r.Kind, Value: v, Label: r.Label})
+	}
+	return out
+}
+
 func rulesFor(preset string, names []string) []store.AppRule {
 	seen := map[string]bool{}
 	var out []store.AppRule
@@ -73,23 +90,30 @@ func (c *Core) applyMode(ctx context.Context, p ModeParams) (store.Settings, err
 		if p.Gaming != nil {
 			s.Gaming = *p.Gaming
 		}
-		if s.Gaming.GameID == "" {
+		picked := gamingApps(s.Gaming.Apps)
+		s.Gaming.Apps = picked
+		if s.Gaming.GameID == "" && len(picked) == 0 {
 			return s, rpcErr("bad_request", "choose a game first")
 		}
-		g, err := c.games.catalog.Game(ctx, s.Gaming.GameID)
-		if err != nil {
-			return s, rpcErr("not_found", "%v", err)
-		}
 		var names []string
-		if g.Processes != nil {
-			names = g.Processes.Windows
+		var gameID string
+		if s.Gaming.GameID != "" {
+			g, err := c.games.catalog.Game(ctx, s.Gaming.GameID)
+			if err != nil {
+				return s, rpcErr("not_found", "%v", err)
+			}
+			gameID = g.ID
+			if g.Processes != nil {
+				names = g.Processes.Windows
+			}
 		}
-		apps := rulesFor("game:"+g.ID, names)
+		game := append(append([]store.AppRule(nil), picked...), rulesFor("game:"+gameID, names)...)
+		apps := game
 		if s.Gaming.IncludeDiscord {
 			apps = append(apps, rulesFor("discord", Presets["discord"])...)
 		}
 		s.Mode = store.ModeGaming
-		if len(names) > 0 {
+		if len(game) > 0 {
 			s.Split = store.SplitTunnel{Mode: store.SplitInclude, Apps: apps}
 		} else {
 			// No known program: route everything but keep Iranian sites direct.

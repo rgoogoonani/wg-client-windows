@@ -1,6 +1,7 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, Plus, Power, ShieldCheck, Sparkles, Sun, Database, Trophy } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, Plus, Power, ShieldCheck, Sparkles, Sun, Database, Trophy, X } from "lucide-react";
 import { useState } from "react";
-import type { Game, Profile, Settings } from "../api/types";
+import type { AppRule, Game, Profile, Settings } from "../api/types";
+import { AppPicker, baseName, ruleKey, ruleLabel } from "../components/AppPicker";
 import { LineChart, Legend } from "../components/Chart";
 import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
@@ -159,6 +160,7 @@ function SelectedProfile() {
 function ModeCard() {
   const settings = useStore((s) => s.settings);
   const games = useStore((s) => s.games);
+  const [pickingApp, setPickingApp] = useState(false);
   if (!settings) return null;
   const mode = settings.mode;
   const g = settings.gaming;
@@ -171,6 +173,14 @@ function ModeCard() {
     }
     act("mode.apply", { mode: m, gaming });
   };
+  const gameApps = g.apps ?? [];
+  const addApp = (r: AppRule) => {
+    const exe = baseName(r.value).toLowerCase();
+    // A program the game list knows also picks that game's servers.
+    const known = games?.games.find((x) => x.processes?.windows?.some((p) => p.toLowerCase() === exe));
+    apply("gaming", { ...g, apps: [...gameApps, r], ...(known ? { gameId: known.id, regionId: known.id === g.gameId ? g.regionId : "" } : {}) });
+  };
+  const removeApp = (r: AppRule) => apply("gaming", { ...g, apps: gameApps.filter((x) => ruleKey(x) !== ruleKey(r)) });
   return (
     <Glass className="mode-card">
       <Segmented
@@ -186,6 +196,28 @@ function ModeCard() {
       <div className="muted small">{t(mode === "gaming" ? "mode.gamingHint" : mode === "everyday" ? "mode.everydayHint" : "mode.customHint")}</div>
       {mode === "gaming" && games && (
         <div className="col">
+          <div className="col" style={{ gap: 6 }}>
+            <span className="small muted">{t("mode.gameApps")}</span>
+            {gameApps.length === 0 ? (
+              <div className="muted small">{t("mode.noGameApps")}</div>
+            ) : (
+              <div className="chips">
+                {gameApps.map((r) => (
+                  <span key={ruleKey(r)} className="chip game-app">
+                    <Gamepad2 size={14} />
+                    <span className="ellipsis">{ruleLabel(r)}</span>
+                    <button className="icon-btn" title={t("apps.remove")} aria-label={t("apps.remove")} onClick={() => removeApp(r)}>
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setPickingApp(true)}>
+              <Plus size={15} />
+              {t("mode.pickGameApp")}
+            </button>
+          </div>
           <div className="grid-2" style={{ gap: 10 }}>
             <label className="col" style={{ gap: 4 }}>
               <span className="small muted">{t("mode.pickGame")}</span>
@@ -218,6 +250,16 @@ function ModeCard() {
             {t("mode.findBest")}
           </button>
         </div>
+      )}
+      {pickingApp && (
+        <AppPicker
+          title={t("mode.pickGameApp")}
+          initialTab="installed"
+          single
+          chosen={new Set(gameApps.map(ruleKey))}
+          onAdd={addApp}
+          onClose={() => setPickingApp(false)}
+        />
       )}
     </Glass>
   );

@@ -73,6 +73,8 @@ export interface AppRule {
 export interface Gaming {
   gameId?: string;
   regionId?: string;
+  /** Game programs picked from the installed or running programs. */
+  apps?: AppRule[];
   includeDiscord: boolean;
   pauseBackground: boolean;
   quietNotifications: boolean;

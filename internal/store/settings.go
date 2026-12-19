@@ -49,6 +49,10 @@ const (
 type Gaming struct {
 	GameID   string `json:"gameId,omitempty"`
 	RegionID string `json:"regionId,omitempty"`
+	// Apps are the game programs the user picked from the installed or
+	// running programs; they go through the VPN with the game list's own
+	// process names for GameID.
+	Apps []AppRule `json:"apps,omitempty"`
 	// IncludeDiscord also routes Discord through the VPN.
 	IncludeDiscord bool `json:"includeDiscord"`
 	// PauseBackground stops list refreshes, update checks and probes while

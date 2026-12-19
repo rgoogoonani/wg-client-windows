@@ -1,8 +1,9 @@
-import { AppWindow, FolderOpen, Gamepad2, Globe, MessageCircle, Plus, Search, Send, Trash2, Users } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AppWindow, FolderOpen, Gamepad2, Globe, MessageCircle, Plus, Send, Trash2, Users } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { AppInfo, AppRule, Settings, SplitMode } from "../api/types";
-import { call, inWails } from "../api/transport";
-import { Empty, Glass, Modal, Segmented, Setting, Spinner, Toggle } from "../components/ui";
+import { call } from "../api/transport";
+import { AppIcon, AppPicker, baseName, ruleKey as key, ruleLabel } from "../components/AppPicker";
+import { Empty, Glass, Segmented, Setting, Toggle } from "../components/ui";
 import { t, type MessageKey } from "../i18n";
 import { act, getState, loadSettings, saveSettings, setState, toast, useStore } from "../store";
 
@@ -13,123 +14,6 @@ const presets: { id: string; icon: ReactNode }[] = [
   { id: "telegram", icon: <Send size={15} /> },
   { id: "social", icon: <Users size={15} /> },
 ];
-
-const key = (r: AppRule) => `${r.kind}:${r.value.toLowerCase()}`;
-
-function baseName(path: string) {
-  return path.split(/[\\/]/).pop() ?? path;
-}
-
-function ruleLabel(r: AppRule) {
-  if (r.label) return r.label;
-  const b = baseName(r.value);
-  return r.kind === "folder" ? b : b.replace(/\.exe$/i, "");
-}
-
-function AppIcon({ icon }: { icon?: string }) {
-  return icon ? (
-    <img className="app-icon" src={icon} alt="" />
-  ) : (
-    <span className="app-icon ph">
-      <AppWindow size={16} />
-    </span>
-  );
-}
-
-function AddDialog({ onAdd, onClose, chosen }: { onAdd: (r: AppRule) => void; onClose: () => void; chosen: Set<string> }) {
-  const [apps, setApps] = useState<AppInfo[] | null>(null);
-  const [tab, setTab] = useState<"running" | "installed">("running");
-  const [q, setQ] = useState("");
-  useEffect(() => {
-    call<AppInfo[]>("ui.apps")
-      .then((a) => setApps(a ?? []))
-      .catch(() => setApps([]));
-  }, []);
-  const list = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return (apps ?? [])
-      .filter((a) => (tab === "running" ? a.running : true))
-      .filter((a) => !needle || a.name.toLowerCase().includes(needle) || a.path.toLowerCase().includes(needle))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [apps, tab, q]);
-  const browse = async (kind: "exe" | "folder") => {
-    const r = await act<AppInfo | null>(kind === "exe" ? "ui.pickApp" : "ui.pickFolder");
-    if (r?.path) {
-      onAdd({ kind, value: r.path, label: r.name });
-      onClose();
-    }
-  };
-  return (
-    <Modal
-      wide
-      title={t("apps.add")}
-      onClose={onClose}
-      actions={
-        <>
-          {inWails && (
-            <>
-              <button className="btn" onClick={() => browse("folder")}>
-                <FolderOpen size={15} />
-                {t("apps.addFolder")}
-              </button>
-              <button className="btn" onClick={() => browse("exe")}>
-                <Search size={15} />
-                {t("apps.browse")}
-              </button>
-            </>
-          )}
-          <span style={{ flex: 1 }} />
-          <button className="btn ghost" onClick={onClose}>
-            {t("common.close")}
-          </button>
-        </>
-      }
-    >
-      <div className="row" style={{ marginBottom: 12 }}>
-        <div className="search" style={{ flex: 1 }}>
-          <Search size={16} />
-          <input className="field" placeholder={t("configs.search")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-        </div>
-        <Segmented
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "running", label: t("apps.running") },
-            { value: "installed", label: t("apps.installed") },
-          ]}
-        />
-      </div>
-      <div className="list" style={{ maxHeight: 380, overflowY: "auto" }}>
-        {apps === null ? (
-          <div className="empty">
-            <Spinner />
-          </div>
-        ) : list.length === 0 ? (
-          <div className="muted small" style={{ padding: 12 }}>
-            {t("apps.noneFound")}
-          </div>
-        ) : (
-          list.map((a) => {
-            const rule: AppRule = { kind: "exe", value: a.path, label: a.name };
-            const has = chosen.has(key(rule));
-            return (
-              <div key={a.path} className="item compact">
-                <AppIcon icon={a.icon} />
-                <div className="grow">
-                  <div className="title ellipsis">{a.name}</div>
-                  <div className="meta ltr ellipsis">{a.path}</div>
-                </div>
-                <button className="btn sm" disabled={has} onClick={() => onAdd(rule)}>
-                  {has ? t("apps.added") : <Plus size={14} />}
-                </button>
-              </div>
-            );
-          })
-        )}
-      </div>
-    </Modal>
-  );
-}
 
 export default function AppsPage() {
   const settings = useStore((s) => s.settings);
@@ -252,7 +136,7 @@ export default function AppsPage() {
                       </div>
                     );
                   })}
-                {split.apps.filter((r) => !r.preset).map((r) => (
+                {split.apps.filter((r) => !presets.some((p) => p.id === r.preset)).map((r) => (
                   <div key={key(r)} className="item compact">
                     {r.kind === "folder" ? (
                       <span className="app-icon ph">
@@ -293,7 +177,7 @@ export default function AppsPage() {
         </Setting>
       </Glass>
 
-      {adding && <AddDialog chosen={chosen} onClose={() => setAdding(false)} onAdd={(r) => add([r])} />}
+      {adding && <AppPicker chosen={chosen} onClose={() => setAdding(false)} onAdd={(r) => add([r])} />}
     </div>
   );
 }

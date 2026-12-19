@@ -149,6 +149,25 @@ func TestGamesMonitorAndModes(t *testing.T) {
 	if st.Mode != store.ModeEveryday || st.Split.Mode != store.SplitOff || st.KillSwitch || !st.Split.BypassIranIPs || !st.Failover {
 		t.Fatalf("everyday settings = %+v", st)
 	}
+	// Programs picked from the installed list are routed too, with or
+	// without a game from the list.
+	picked := []map[string]string{
+		{"kind": "exe", "value": `C:\Games\My Game\game.exe`, "label": "My Game"},
+		{"kind": "exe", "value": `c:\games\my game\GAME.exe`},
+		{"kind": "bogus", "value": "x"},
+	}
+	h.call(t, "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": "testgame", "apps": picked, "includeDiscord": false}}, &st)
+	got := []string{}
+	for _, a := range st.Split.Apps {
+		got = append(got, a.Kind+"="+a.Value)
+	}
+	if strings.Join(got, " ") != `exe=C:\Games\My Game\game.exe name=test.exe` || len(st.Gaming.Apps) != 1 || st.Gaming.Apps[0].Label != "My Game" {
+		t.Fatalf("gaming apps = %v, saved %+v", got, st.Gaming.Apps)
+	}
+	h.call(t, "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"apps": picked[:1], "includeDiscord": true}}, &st)
+	if st.Split.Mode != store.SplitInclude || len(st.Split.Apps) != 1+len(Presets["discord"]) {
+		t.Fatalf("gaming with only a picked program = %+v", st.Split)
+	}
 	err := h.client.Call(context.Background(), "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": ""}}, nil)
 	var ie *ipc.Error
 	if err == nil || !asIPC(err, &ie) || ie.Code != "bad_request" {
