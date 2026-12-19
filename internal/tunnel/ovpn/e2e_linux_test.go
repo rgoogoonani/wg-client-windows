@@ -1,0 +1,164 @@
+//go:build linux
+
+package ovpn
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
+	"github.com/rgoogoonani/wg-client-windows/internal/testutil/ovpnserver"
+	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
+)
+
+func realDriver(t *testing.T) *Driver {
+	exe, err := exec.LookPath("openvpn")
+	if err != nil {
+		t.Skip("needs openvpn")
+	}
+	return &Driver{Exe: exe, WorkDir: t.TempDir()}
+}
+
+func httpThrough(t *testing.T, conn tunnel.Conn, url string) string {
+	t.Helper()
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{DialContext: conn.DialContext, DisableKeepAlives: true},
+	}
+	resp, err := client.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func waitUp(t *testing.T, conn tunnel.Conn) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !conn.Snapshot().Up {
+		select {
+		case <-conn.Done():
+			t.Fatalf("connection ended: %v", conn.Err())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not connected: %+v", conn.Snapshot())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func tunDevices(t *testing.T) string {
+	out, _ := exec.Command("ip", "-o", "link", "show", "type", "tun").CombinedOutput()
+	return string(out)
+}
+
+func TestE2EOpenVPNCertificateAndLogin(t *testing.T) {
+	for _, proto := range []string{"udp", "tcp"} {
+		t.Run(proto, func(t *testing.T) {
+			srv := ovpnserver.Start(t, ovpnserver.Options{Proto: proto, Auth: true})
+			d := realDriver(t)
+			before := tunDevices(t)
+			req := newRequest(t, srv.ClientConfig(true), store.Secret{Username: srv.User, Password: srv.Password})
+			conn, err := d.Connect(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			waitUp(t, conn)
+			snap := conn.Snapshot()
+			if !strings.HasPrefix(snap.LocalIP, strings.TrimSuffix(srv.Gateway, "1")) {
+				t.Fatalf("local ip %q, server %s", snap.LocalIP, srv.Gateway)
+			}
+			if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
+				t.Fatalf("body %q", got)
+			}
+			if n := len(httpThrough(t, conn, "http://"+srv.Gateway+":8080/big")); n != 256<<10 {
+				t.Fatalf("big body %d bytes", n)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for conn.Snapshot().Rx < 256<<10 {
+				if time.Now().After(deadline) {
+					t.Fatalf("byte counters not updated: %+v", conn.Snapshot())
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			// Probes sourced from the tunnel address reach the server.
+			c := conn.(*Conn)
+			dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: c.TunnelAddr().AsSlice()}, Timeout: 5 * time.Second}
+			tc, err := dialer.Dial("tcp", srv.Gateway+":8080")
+			if err != nil {
+				t.Fatalf("dial from tunnel address: %v", err)
+			}
+			tc.Close()
+
+			// Reconnect inside OpenVPN.
+			if err := conn.Refresh(); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(500 * time.Millisecond)
+			waitUp(t, conn)
+			if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
+				t.Fatalf("body after refresh %q", got)
+			}
+
+			start := time.Now()
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if el := time.Since(start); el > 5*time.Second {
+				t.Fatalf("close took %v (process had to be killed)", el)
+			}
+			if err := conn.Err(); err != nil {
+				t.Fatalf("clean close reported %v", err)
+			}
+			if after := tunDevices(t); after != before {
+				t.Fatalf("tun device left behind:\nbefore %s\nafter %s", before, after)
+			}
+		})
+	}
+}
+
+func TestE2EOpenVPNWrongPassword(t *testing.T) {
+	srv := ovpnserver.Start(t, ovpnserver.Options{Auth: true})
+	d := realDriver(t)
+	req := newRequest(t, srv.ClientConfig(true), store.Secret{Username: srv.User, Password: "wrong"})
+	conn, err := d.Connect(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(30 * time.Second):
+		t.Fatalf("still running: %+v", conn.Snapshot())
+	}
+	if code := tunnel.ErrorCode(conn.Err()); code != tunnel.CodeAuthFailed || !tunnel.IsFatal(conn.Err()) {
+		t.Fatalf("err = %v (code %q)", conn.Err(), code)
+	}
+}
+
+func TestE2EOpenVPNCertificateOnly(t *testing.T) {
+	srv := ovpnserver.Start(t, ovpnserver.Options{})
+	d := realDriver(t)
+	conn, err := d.Connect(context.Background(), newRequest(t, srv.ClientConfig(false), store.Secret{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitUp(t, conn)
+	if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
+		t.Fatalf("body %q", got)
+	}
+}

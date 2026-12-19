@@ -1,0 +1,356 @@
+package ovpn
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/config"
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
+	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
+)
+
+// The test binary doubles as a fake openvpn: it reads the config it was
+// given, connects to the management port and plays a scripted session.
+func TestMain(m *testing.M) {
+	if scenario := os.Getenv("WGC_FAKE_OPENVPN"); scenario != "" {
+		os.Exit(fakeOpenVPN(scenario))
+	}
+	os.Exit(m.Run())
+}
+
+func fakeOpenVPN(scenario string) int {
+	var cfgPath string
+	for i, a := range os.Args {
+		if a == "--config" && i+1 < len(os.Args) {
+			cfgPath = os.Args[i+1]
+		}
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		fmt.Println("cannot read config:", err)
+		return 1
+	}
+	if scenario == "badconfig" {
+		fmt.Println("Options error: Unrecognized option or missing parameter(s)")
+		return 1
+	}
+	var port string
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == "management" {
+			port = f[2]
+		}
+	}
+	// Report what the config contained so the test can check it.
+	if out := os.Getenv("WGC_FAKE_OUT"); out != "" {
+		_ = os.WriteFile(out, data, 0o600)
+	}
+	c, err := net.Dial("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		fmt.Println("management connect:", err)
+		return 1
+	}
+	defer c.Close()
+	r := bufio.NewReader(c)
+	send := func(s string) { fmt.Fprintf(c, "%s\r\n", s) }
+	expect := func(prefix string) string {
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				os.Exit(3)
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if strings.HasPrefix(line, prefix) {
+				send("SUCCESS: " + line)
+				return line
+			}
+			send("SUCCESS: ignored " + line)
+		}
+	}
+	send(">INFO:OpenVPN Management Interface Version 5 -- type 'help' for more info")
+	send(">HOLD:Waiting for hold release:0")
+	expect("hold release")
+	if scenario == "tls" {
+		fmt.Println("TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)")
+		fmt.Println("TLS Error: TLS handshake failed")
+		time.Sleep(100 * time.Millisecond)
+		return 1
+	}
+	send(">PASSWORD:Need 'Auth' username/password")
+	user := expect("username ")
+	pass := expect("password ")
+	if out := os.Getenv("WGC_FAKE_OUT"); out != "" {
+		_ = os.WriteFile(out+".auth", []byte(user+"\n"+pass+"\n"), 0o600)
+	}
+	if scenario == "authfail" {
+		send(">PASSWORD:Verification Failed: 'Auth'")
+		time.Sleep(200 * time.Millisecond)
+		return 1
+	}
+	send(">STATE:1700000000,CONNECTING,,,,,,")
+	send(">STATE:1700000001,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
+	send(">BYTECOUNT:1500,700")
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return 0
+		}
+		line = strings.TrimRight(line, "\r\n")
+		switch line {
+		case "signal SIGUSR1":
+			send("SUCCESS: signal SIGUSR1 thrown")
+			send(">STATE:1700000002,RECONNECTING,SIGUSR1,,,,,")
+			send(">HOLD:Waiting for hold release:0")
+		case "hold release":
+			send("SUCCESS: hold release succeeded")
+			send(">STATE:1700000003,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
+			send(">BYTECOUNT:2500,900")
+		case "signal SIGTERM":
+			send("SUCCESS: signal SIGTERM thrown")
+			if scenario == "stubborn" {
+				select {} // ignore the request; the driver must kill us
+			}
+			return 0
+		default:
+			send("SUCCESS: " + line)
+		}
+	}
+}
+
+const sampleProfile = `client
+dev tun
+proto udp
+remote vpn.example.com 1194
+auth-user-pass
+<ca>
+-----BEGIN CERTIFICATE-----
+MIIB
+-----END CERTIFICATE-----
+</ca>
+`
+
+func newRequest(t *testing.T, text string, secret store.Secret) *tunnel.Request {
+	t.Helper()
+	p, err := config.Parse(text, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tunnel.Request{ProfileID: "p1", Name: "test", Parsed: p, Secret: secret, Logf: t.Logf}
+}
+
+func fakeDriver(t *testing.T, scenario string) (*Driver, string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(t.TempDir(), "work")
+	out := filepath.Join(t.TempDir(), "seen.ovpn")
+	d := &Driver{
+		Exe:     exe,
+		WorkDir: work,
+		Prepare: func(ctx context.Context, req *tunnel.Request) ([]string, error) {
+			return []string{"dev-node test-adapter"}, nil
+		},
+		Configure: func(cmd *exec.Cmd) {
+			cmd.Env = append(os.Environ(), "WGC_FAKE_OPENVPN="+scenario, "WGC_FAKE_OUT="+out)
+		},
+	}
+	return d, out
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
+	d, out := fakeDriver(t, "ok")
+	req := newRequest(t, sampleProfile, store.Secret{Username: `re"za`, Password: `p\a"ss word`})
+	conn, err := d.Connect(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := conn.(*Conn)
+	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
+	snap := conn.Snapshot()
+	if snap.Rx != 1500 || snap.Tx != 700 || snap.LocalIP != "10.8.0.6" || snap.Reconnecting {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	if got := c.TunnelAddr().String(); got != "10.8.0.6" {
+		t.Fatalf("tunnel addr = %s", got)
+	}
+
+	// The config was written with our additions and removed once read.
+	seen, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"remote vpn.example.com 1194", "management-client", "management-hold", "management-query-passwords", "auth-retry none", "dev-node test-adapter"} {
+		if !strings.Contains(string(seen), want) {
+			t.Errorf("config lacks %q", want)
+		}
+	}
+	entries, _ := os.ReadDir(d.WorkDir)
+	if len(entries) != 0 {
+		t.Errorf("config file left on disk: %v", entries)
+	}
+	auth, err := os.ReadFile(out + ".auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAuth := `username "Auth" "re\"za"` + "\n" + `password "Auth" "p\\a\"ss word"` + "\n"
+	if string(auth) != wantAuth {
+		t.Fatalf("credentials sent as\n%s\nwant\n%s", auth, wantAuth)
+	}
+
+	// Refresh restarts inside OpenVPN: reconnecting, then connected again.
+	if err := conn.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "reconnected", func() bool { s := conn.Snapshot(); return s.Up && s.Rx == 2500 })
+
+	start := time.Now()
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("close took %v", time.Since(start))
+	}
+	select {
+	case <-conn.Done():
+	default:
+		t.Fatal("done not closed after Close")
+	}
+	if err := conn.Err(); err != nil {
+		t.Fatalf("clean close reported %v", err)
+	}
+}
+
+func TestInlineCredentialsFromProfile(t *testing.T) {
+	d, out := fakeDriver(t, "ok")
+	text := strings.Replace(sampleProfile, "auth-user-pass\n", "<auth-user-pass>\nalice\nsecret\n</auth-user-pass>\n", 1)
+	conn, err := d.Connect(context.Background(), newRequest(t, text, store.Secret{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
+	auth, _ := os.ReadFile(out + ".auth")
+	if !strings.Contains(string(auth), `"alice"`) || !strings.Contains(string(auth), `"secret"`) {
+		t.Fatalf("credentials sent as %s", auth)
+	}
+}
+
+func TestMissingCredentials(t *testing.T) {
+	d, _ := fakeDriver(t, "ok")
+	_, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{}))
+	if code := tunnel.ErrorCode(err); code != tunnel.CodeCredentialsRequired {
+		t.Fatalf("err = %v (code %q)", err, code)
+	}
+}
+
+func TestAuthFailure(t *testing.T) {
+	d, _ := fakeDriver(t, "authfail")
+	conn, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "wrong"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("connection did not end")
+	}
+	if code := tunnel.ErrorCode(conn.Err()); code != tunnel.CodeAuthFailed {
+		t.Fatalf("err = %v (code %q)", conn.Err(), code)
+	}
+	if !tunnel.IsFatal(conn.Err()) {
+		t.Fatal("auth failure should not be retried")
+	}
+}
+
+func TestTLSFailure(t *testing.T) {
+	d, _ := fakeDriver(t, "tls")
+	conn, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("connection did not end")
+	}
+	if code := tunnel.ErrorCode(conn.Err()); code != tunnel.CodeTLSFailed {
+		t.Fatalf("err = %v (code %q)", conn.Err(), code)
+	}
+}
+
+func TestBadConfigAndMissingExe(t *testing.T) {
+	d, _ := fakeDriver(t, "badconfig")
+	_, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if code := tunnel.ErrorCode(err); code != tunnel.CodeConfigInvalid || !strings.Contains(err.Error(), "Options error") {
+		t.Fatalf("err = %v (code %q)", err, code)
+	}
+	entries, _ := os.ReadDir(d.WorkDir)
+	if len(entries) != 0 {
+		t.Errorf("config file left on disk: %v", entries)
+	}
+
+	d.Exe = filepath.Join(t.TempDir(), "missing-openvpn")
+	_, err = d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if code := tunnel.ErrorCode(err); code != tunnel.CodeOpenVPNMissing {
+		t.Fatalf("err = %v (code %q)", err, code)
+	}
+
+	wg, err := config.Parse("[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nEndpoint = 1.2.3.4:51820\nAllowedIPs = 0.0.0.0/0\n", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Connect(context.Background(), &tunnel.Request{Parsed: wg})
+	if code := tunnel.ErrorCode(err); code != tunnel.CodeConfigInvalid {
+		t.Fatalf("err = %v (code %q)", err, code)
+	}
+}
+
+func TestStubbornProcessIsKilled(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	d, _ := fakeDriver(t, "stubborn")
+	conn, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
+	start := time.Now()
+	_ = conn.Close()
+	if el := time.Since(start); el < 5*time.Second || el > 10*time.Second {
+		t.Fatalf("close took %v", el)
+	}
+}
+
+func TestCancelledContext(t *testing.T) {
+	d, _ := fakeDriver(t, "ok")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := d.Connect(ctx, newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -31,8 +31,10 @@ jobs:
         run: test -z "$(gofmt -l cmd internal)"
       - name: Unit and integration tests
         run: go test -race -count=1 ./...
-      - name: Split engine on a real TUN device
-        run: sudo -E env "PATH=$PATH" go test -race -count=1 -run TestEngineOnLinuxTUN -v ./internal/split/
+      - name: Install OpenVPN
+        run: sudo apt-get update && sudo apt-get install -y openvpn
+      - name: Real TUN device and OpenVPN server tests
+        run: sudo -E env "PATH=$PATH" go test -race -count=1 -run "TestEngineOnLinuxTUN|TestE2EOpenVPN" -v ./internal/split/ ./internal/tunnel/ovpn/
 
   windows:
     name: Windows build and tests
