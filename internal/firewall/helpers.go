@@ -98,8 +98,18 @@ func getCurrentProcessSecurityDescriptor() (*windows.SECURITY_DESCRIPTOR, error)
 		sid = g.Sid
 		break
 	}
+	trustee := windows.TRUSTEE_TYPE(windows.TRUSTEE_IS_GROUP)
 	if sid == nil {
-		return nil, wrapErr(windows.ERROR_NO_SUCH_GROUP)
+		// Not running as a service (development and tests): grant the
+		// user running the process instead of the service SID.
+		user, err := processToken.GetTokenUser()
+		if err != nil {
+			return nil, wrapErr(err)
+		}
+		if user.User.Sid == nil || !user.User.Sid.IsValid() {
+			return nil, wrapErr(windows.ERROR_NO_SUCH_GROUP)
+		}
+		sid, trustee = user.User.Sid, windows.TRUSTEE_IS_USER
 	}
 
 	access := []windows.EXPLICIT_ACCESS{{
@@ -107,7 +117,7 @@ func getCurrentProcessSecurityDescriptor() (*windows.SECURITY_DESCRIPTOR, error)
 		AccessMode:        windows.GRANT_ACCESS,
 		Trustee: windows.TRUSTEE{
 			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeType:  windows.TRUSTEE_IS_GROUP,
+			TrusteeType:  trustee,
 			TrusteeValue: windows.TrusteeValueFromSID(sid),
 		},
 	}}
