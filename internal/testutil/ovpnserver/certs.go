@@ -57,7 +57,7 @@ func issue(template, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x5
 // "remote-cert-tls server" checks) and a client certificate.
 func NewPKI() (*PKI, error) {
 	ca, caKey, caPEM, _, err := issue(&x509.Certificate{
-		Subject:               pkix.Name{CommonName: "WG Client Test CA"},
+		Subject:               pkix.Name{CommonName: "Green Ping Client Test CA"},
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,

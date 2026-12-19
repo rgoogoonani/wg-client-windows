@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/app"
 	"github.com/rgoogoonani/wg-client-windows/internal/importer"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
 )
@@ -126,7 +127,7 @@ func (u *subscriptionUpdater) fetch(ctx context.Context, link string) (importer.
 	if err != nil {
 		return importer.Result{}, err
 	}
-	req.Header.Set("User-Agent", "WGClient/1 (Windows)")
+	req.Header.Set("User-Agent", "GreenPingClient/"+app.Version+" (Windows)")
 	resp, err := u.client.Do(req)
 	if err != nil {
 		return importer.Result{}, rpcErr("fetch_failed", "cannot download the subscription: %v", err)

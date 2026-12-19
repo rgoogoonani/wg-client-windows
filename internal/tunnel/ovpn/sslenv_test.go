@@ -7,7 +7,7 @@ import (
 )
 
 func TestBundledSSLEnv(t *testing.T) {
-	dir := filepath.Join("C:", "Program Files", "WG Client", "openvpn")
+	dir := filepath.Join("C:", "Program Files", "Green Ping Client", "openvpn")
 	got := bundledSSLEnv([]string{"PATH=x", "openssl_modules=evil", "OPENSSL_CONF=evil", "A=b"}, dir)
 	want := []string{
 		"PATH=x",

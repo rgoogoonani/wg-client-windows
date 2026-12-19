@@ -6,8 +6,8 @@
   "RT_MANIFEST": {
     "#1": {
       "0409": {
-        "identity": { "name": "WGClient", "version": "" },
-        "description": "WG Client",
+        "identity": { "name": "GreenPingClient", "version": "" },
+        "description": "Green Ping Client",
         "minimum-os": "win10",
         "execution-level": "as invoker",
         "ui-access": false,
@@ -31,12 +31,12 @@
         "fixed": { "file_version": "0.0.0.0", "product_version": "0.0.0.0" },
         "info": {
           "0409": {
-            "CompanyName": "WG Client",
-            "FileDescription": "WG Client",
-            "InternalName": "wgclient",
-            "LegalCopyright": "WG Client contributors",
-            "OriginalFilename": "wgclient.exe",
-            "ProductName": "WG Client"
+            "CompanyName": "Green Ping Client",
+            "FileDescription": "Green Ping Client",
+            "InternalName": "GreenPingClient",
+            "LegalCopyright": "Green Ping Client contributors",
+            "OriginalFilename": "GreenPingClient.exe",
+            "ProductName": "Green Ping Client"
           }
         }
       }

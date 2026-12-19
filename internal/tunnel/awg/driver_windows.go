@@ -26,7 +26,7 @@ import (
 )
 
 // AdapterName is the name of the network adapter shown in Windows.
-var AdapterName = "WG Client"
+var AdapterName = "Green Ping Client"
 
 // FullTunnel is a kernel-visible tunnel: a Wintun adapter with routes, DNS
 // and firewall rules, carrying AmneziaWG through amneziawg-go.

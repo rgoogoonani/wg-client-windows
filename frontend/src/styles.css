@@ -1449,3 +1449,9 @@ html[dir="rtl"] .bar-fill {
   color: var(--ink-1);
   background: var(--glass-hover);
 }
+img.logo {
+  display: block;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.25);
+}

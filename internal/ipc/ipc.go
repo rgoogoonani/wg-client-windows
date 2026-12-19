@@ -161,7 +161,7 @@ func NewClient(dial func(ctx context.Context) (net.Conn, error)) *Client {
 }
 
 // ErrServiceUnavailable means the service could not be reached.
-var ErrServiceUnavailable = errors.New("the WG Client service is not running")
+var ErrServiceUnavailable = errors.New("the Green Ping Client service is not running")
 
 // CallRaw performs an RPC with already encoded params and returns the raw
 // JSON result.

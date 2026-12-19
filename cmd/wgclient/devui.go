@@ -25,7 +25,7 @@ func runDevUI(dir, addr string) error {
 	}
 	sock := DevSocket(dir)
 	if runtime.GOOS == "windows" {
-		sock = `\\.\pipe\WGClient\dev`
+		sock = `\\.\pipe\GreenPingClient\dev`
 	}
 	b := ui.NewBridge(ipc.NewClient(ipc.Dialer(sock)))
 	ui.RegisterCommon(b, func() map[string]any { return map[string]any{"dev": true} })

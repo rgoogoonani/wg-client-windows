@@ -219,7 +219,7 @@ func TestCheckUpdate(t *testing.T) {
 		io.WriteString(w, `[
 			{"tag_name":"android-v9.0.0","html_url":"a"},
 			{"tag_name":"windows-v1.3.0-beta","html_url":"pre","prerelease":true},
-			{"tag_name":"windows-v1.2.0","html_url":"u12","body":"notes","assets":[{"name":"WGClient-1.2.0-setup.exe","browser_download_url":"dl"}]},
+			{"tag_name":"windows-v1.2.0","html_url":"u12","body":"notes","assets":[{"name":"Green-Ping-Client-1.2.0-setup.exe","browser_download_url":"dl"}]},
 			{"tag_name":"windows-v1.1.0","html_url":"u11"}
 		]`)
 	}))

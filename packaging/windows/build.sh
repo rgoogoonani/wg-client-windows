@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds the WG Client setup for 64-bit Windows on Linux.
+# Builds the Green Ping Client setup for 64-bit Windows on Linux.
 #
 #   VERSION=1.0.0 packaging/windows/build.sh
 #
-# Output in dist/: WGClient-$VERSION-setup.exe, the OpenVPN source archive it
+# Output in dist/: Green-Ping-Client-$VERSION-setup.exe, the OpenVPN source archive it
 # bundles (GPL) and SHA256SUMS.txt.
 #
 # Needs: go, node/npm, makensis (nsis), msiextract (msitools), gpg, unzip,
@@ -49,7 +49,7 @@ for t in go npm makensis msiextract msiinfo gpg unzip curl sha256sum; do need "$
 log() { printf '\n== %s\n' "$*"; }
 
 rm -rf "$WORK"
-rm -f "$DIST"/WGClient-*-setup.exe "$DIST"/openvpn-*.tar.gz "$DIST"/SHA256SUMS.txt
+rm -f "$DIST"/Green-Ping-Client-*-setup.exe "$DIST"/WGClient-*-setup.exe "$DIST"/openvpn-*.tar.gz "$DIST"/SHA256SUMS.txt
 STAGE="$WORK/stage"
 mkdir -p "$STAGE/openvpn" "$STAGE/drivers/tap-windows6" \
   "$STAGE/licenses" "$WORK/dl" "$DIST"
@@ -92,10 +92,10 @@ log "Windows resources (icon, manifest, version)"
   --product-version "$QUAD" --file-version "$QUAD")
 trap 'rm -f "$ROOT"/cmd/wgclient/rsrc_windows_*.syso' EXIT
 
-log "wgclient.exe"
+log "GreenPingClient.exe"
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
   -ldflags "-s -w -H windowsgui -X github.com/rgoogoonani/wg-client-windows/internal/app.Version=$VERSION" \
-  -o "$STAGE/wgclient.exe" ./cmd/wgclient)
+  -o "$STAGE/GreenPingClient.exe" ./cmd/wgclient)
 
 log "Wintun"
 fetch "${WINTUN_ZIP:-$WINTUN_URL}" "$WORK/dl/wintun.zip"
@@ -171,7 +171,7 @@ tap-windows6 9.27.0 (drivers\\tap-windows6): Copyright OpenVPN Inc., GNU General
 
 openvpn.exe, tapctl.exe and the libraries in the openvpn folder are GPL-2.0
 (OpenVPN, with the OpenSSL exception) and Apache-2.0 (OpenSSL); the OpenVPN
-source code is published next to every WG Client release.
+source code is published next to every Green Ping Client release.
 EOF
 
 # OpenVPN is GPL-2.0: every release carries its source next to the setup.
@@ -183,7 +183,7 @@ log "Licenses"
 "$HERE/licenses.sh" "$STAGE/licenses"
 
 log "Installer"
-out="$DIST/WGClient-$VERSION-setup.exe"
+out="$DIST/Green-Ping-Client-$VERSION-setup.exe"
 makensis -V2 -INPUTCHARSET UTF8 \
   -DVERSION="$VERSION" -DVIVERSION="$QUAD" -DSTAGE="$STAGE" -DOUTFILE="$out" \
   "$HERE/installer.nsi"

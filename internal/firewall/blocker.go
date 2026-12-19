@@ -26,7 +26,7 @@ type baseObjects struct {
 var wfpSession uintptr
 
 func createWfpSession() (uintptr, error) {
-	sessionDisplayData, err := createWtFwpmDisplayData0("WG Client", "WG Client dynamic session")
+	sessionDisplayData, err := createWtFwpmDisplayData0("Green Ping Client", "Green Ping Client dynamic session")
 	if err != nil {
 		return 0, wrapErr(err)
 	}
@@ -63,7 +63,7 @@ func registerBaseObjects(session uintptr) (*baseObjects, error) {
 	// Register provider.
 	//
 	{
-		displayData, err := createWtFwpmDisplayData0("WG Client", "WG Client provider")
+		displayData, err := createWtFwpmDisplayData0("Green Ping Client", "Green Ping Client provider")
 		if err != nil {
 			return nil, wrapErr(err)
 		}
@@ -82,7 +82,7 @@ func registerBaseObjects(session uintptr) (*baseObjects, error) {
 	// Register filters sublayer.
 	//
 	{
-		displayData, err := createWtFwpmDisplayData0("WG Client filters", "Permissive and blocking filters")
+		displayData, err := createWtFwpmDisplayData0("Green Ping Client filters", "Permissive and blocking filters")
 		if err != nil {
 			return nil, wrapErr(err)
 		}

@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// bundledSSLEnv points OpenSSL at the folders shipped next to WG Client's
+// bundledSSLEnv points OpenSSL at the folders shipped next to Green Ping Client's
 // own openvpn.exe (dir): ssl\modules holds the legacy provider that old
 // configs need (BF-CBC and friends). OpenVPN only reads these from its own
-// registry key, which a WG Client install does not have, and otherwise
+// registry key, which a Green Ping Client install does not have, and otherwise
 // falls back to C:\Windows\System32\ssl. Existing values are replaced.
 func bundledSSLEnv(env []string, dir string) []string {
 	vars := map[string]string{

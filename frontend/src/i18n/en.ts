@@ -1,6 +1,6 @@
 // English strings. Persian (fa.ts) has the same keys; it is the default.
 export const en = {
-  "app.name": "WG Client",
+  "app.name": "Green Ping Client",
   "nav.home": "Home",
   "nav.configs": "Configs",
   "nav.games": "Game servers",
@@ -237,12 +237,12 @@ export const en = {
   "settings.about": "About",
   "settings.version": "Version {v}",
 
-  "service.down": "The WG Client service is not running",
+  "service.down": "The Green Ping Client service is not running",
   "service.downHint": "The background part of the app is needed to connect. Repair starts it again.",
   "service.repair": "Repair",
   "service.retry": "Try again",
 
-  "onboard.welcome": "Welcome to WG Client",
+  "onboard.welcome": "Welcome to Green Ping Client",
   "onboard.intro": "A simple and fast VPN for everyday use and gaming.",
   "onboard.step1": "Add configs",
   "onboard.step1Hint": "Drag files or a zip here, or paste a link from your provider.",
@@ -275,12 +275,12 @@ export const en = {
   "err.tunnel_failed": "The connection could not be set up.",
   "err.credentials_required": "This config needs a username and password.",
   "err.auth_failed": "The username or password is wrong.",
-  "err.openvpn_missing": "OpenVPN is not installed. Reinstall WG Client.",
-  "err.driver_missing": "The network driver is missing. Reinstall WG Client.",
+  "err.openvpn_missing": "OpenVPN is not installed. Reinstall Green Ping Client.",
+  "err.driver_missing": "The network driver is missing. Reinstall Green Ping Client.",
   "err.config_invalid": "This config is not valid.",
   "err.adapter_in_use": "Another VPN app is using the network adapter. Close it and try again.",
   "err.tls_failed": "The secure handshake with the server failed.",
-  "err.service_unavailable": "The WG Client service is not running.",
+  "err.service_unavailable": "The Green Ping Client service is not running.",
   "err.connect_required": "Connect to this config first to test it.",
   "err.not_found": "Not found.",
   "err.unknown": "Something went wrong.",

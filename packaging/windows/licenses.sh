@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collects the licenses of everything compiled into wgclient.exe: the Go
+# Collects the licenses of everything compiled into GreenPingClient.exe: the Go
 # toolchain and modules, and the npm packages bundled into the frontend.
 #
 #   packaging/windows/licenses.sh <dest dir>

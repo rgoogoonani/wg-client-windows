@@ -24,7 +24,7 @@ func nextSeq() int { return int(echoSeq.Add(1) & 0xffff) }
 
 func echoPayload() []byte {
 	b := make([]byte, 24)
-	copy(b, "wg-client ping ")
+	copy(b, "green-ping probe ")
 	_, _ = rand.Read(b[15:])
 	return b
 }

@@ -26,7 +26,7 @@ func appDir() string {
 	return "."
 }
 
-// newOpenVPNDriver uses the openvpn.exe installed next to WG Client (or the
+// newOpenVPNDriver uses the openvpn.exe installed next to Green Ping Client (or the
 // official OpenVPN installation). Temporary configs live in the service's
 // private data folder. That openvpn.exe may pass any firewall rule set, so
 // test connections work while another tunnel's kill switch is on.

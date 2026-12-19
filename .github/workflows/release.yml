@@ -57,9 +57,9 @@ jobs:
           OPENVPN_VERSION=$(basename "$src" .tar.gz | sed 's/^openvpn-//')
           sum=$(grep -- '-setup.exe$' dist/SHA256SUMS.txt | cut -d' ' -f1)
           cat > notes.md <<EOF
-          WG Client for Windows $VERSION (64-bit Windows 10 or 11).
+          Green Ping Client for Windows $VERSION (64-bit Windows 10 or 11).
 
-          Download **WGClient-$VERSION-setup.exe**, run it and follow the steps.
+          Download **Green-Ping-Client-$VERSION-setup.exe**, run it and follow the steps.
 
           SHA-256: \`$sum\`
 
@@ -72,7 +72,7 @@ jobs:
         run: |
           gh release create "windows-v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "WG Client for Windows $VERSION" --notes-file notes.md
+            --title "Green Ping Client for Windows $VERSION" --notes-file notes.md
       - name: Publish to wg-client
         env:
           GH_TOKEN: ${{ secrets.WG_CLIENT_TOKEN }}
@@ -81,8 +81,8 @@ jobs:
         run: |
           gh release create "windows-v$VERSION" dist/* \
             --repo rgoogoonani/wg-client \
-            --title "WG Client for Windows $VERSION" --notes-file notes.md
+            --title "Green Ping Client for Windows $VERSION" --notes-file notes.md
       - uses: actions/upload-artifact@v4
         with:
-          name: wgclient-setup-${{ steps.v.outputs.version }}
+          name: green-ping-client-setup-${{ steps.v.outputs.version }}
           path: dist/

@@ -27,7 +27,7 @@ import (
 // dataDirSDDL restricts the data folder to SYSTEM and Administrators.
 const dataDirSDDL = "O:SYG:SYD:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)"
 
-// DataDir is %ProgramData%\WG Client.
+// DataDir is %ProgramData%\Green Ping Client.
 func DataDir() (string, error) {
 	base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
@@ -46,6 +46,14 @@ func ensureDataDir() (string, error) {
 		return "", err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		// Take over the first beta's data (profiles, usage, settings).
+		legacy := filepath.Join(filepath.Dir(dir), app.LegacyName)
+		if st, err := os.Stat(legacy); err == nil && st.IsDir() && os.Rename(legacy, dir) == nil {
+			dacl, _, _ := sd.DACL()
+			_ = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+				windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+			return dir, nil
+		}
 		sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
 		p, _ := windows.UTF16PtrFromString(dir)
 		if err := windows.CreateDirectory(p, sa); err != nil {
@@ -159,16 +167,19 @@ func installService() error {
 		return err
 	}
 	defer m.Disconnect()
-	if s, err := m.OpenService(app.ServiceName); err == nil {
-		// Upgrade: stop and remove the old registration first.
-		stopService(s)
-		_ = s.Delete()
-		s.Close()
-		time.Sleep(time.Second)
+	for _, name := range []string{app.ServiceName, app.LegacyServiceName} {
+		if s, err := m.OpenService(name); err == nil {
+			// Upgrade: stop and remove the old registration first.
+			stopService(s)
+			_ = s.Delete()
+			s.Close()
+			time.Sleep(time.Second)
+		}
 	}
+	_ = eventlog.Remove(app.LegacyServiceName)
 	s, err := m.CreateService(app.ServiceName, exe, mgr.Config{
 		DisplayName:      app.Name,
-		Description:      "Keeps WG Client VPN connections, usage statistics and settings.",
+		Description:      "Keeps Green Ping Client VPN connections, usage statistics and settings.",
 		StartType:        mgr.StartAutomatic,
 		ServiceType:      windows.SERVICE_WIN32_OWN_PROCESS,
 		Dependencies:     []string{"Nsi", "TcpIp"},

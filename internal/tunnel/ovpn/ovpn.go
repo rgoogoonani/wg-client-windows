@@ -305,7 +305,7 @@ func (d *Driver) start(ctx context.Context, req *tunnel.Request, probe bool) (*C
 	}
 	lines := []string{
 		strings.TrimRight(text, "\n"),
-		"# added by WG Client",
+		"# added by Green Ping Client",
 		fmt.Sprintf("management 127.0.0.1 %d", port),
 		"management-client",
 		"management-query-passwords",

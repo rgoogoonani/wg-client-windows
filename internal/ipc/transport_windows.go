@@ -28,7 +28,7 @@ func LocalAddress(dir string) string {
 	}
 	h := fnv.New64a()
 	h.Write([]byte(strings.ToLower(dir)))
-	return fmt.Sprintf(`\\.\pipe\WGClient\dev-%016x`, h.Sum64())
+	return fmt.Sprintf(`\\.\pipe\GreenPingClient\dev-%016x`, h.Sum64())
 }
 
 // Listen opens the service pipe.

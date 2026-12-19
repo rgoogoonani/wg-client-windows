@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/app"
 )
 
 // The tray icon and desktop notifications live in Go, outside the web UI,
@@ -21,9 +23,9 @@ var trayText = map[string]map[string]string{
 		"disconnect":   "قطع اتصال",
 		"smart":        "اتصال هوشمند",
 		"configs":      "کانفیگ‌ها",
-		"open":         "باز کردن WG Client",
+		"open":         "باز کردن Green Ping Client",
 		"quit":         "خروج",
-		"serviceDown":  "سرویس WG Client اجرا نیست",
+		"serviceDown":  "سرویس Green Ping Client اجرا نیست",
 
 		"n.connected":    "به «%s» وصل شدید",
 		"n.reconnected":  "اتصال «%s» دوباره برقرار شد",
@@ -42,9 +44,9 @@ var trayText = map[string]map[string]string{
 		"disconnect":   "Disconnect",
 		"smart":        "Smart connect (fastest)",
 		"configs":      "Configs",
-		"open":         "Open WG Client",
+		"open":         "Open Green Ping Client",
 		"quit":         "Quit",
-		"serviceDown":  "The WG Client service is not running",
+		"serviceDown":  "The Green Ping Client service is not running",
 
 		"n.connected":    "Connected to “%s”",
 		"n.reconnected":  "“%s” is connected again",
@@ -166,7 +168,7 @@ func (t *trayState) view() trayView {
 	if t.profile != "" && (state == "connected" || v.Busy) && t.serviceUp {
 		v.Status += ": " + t.profile
 	}
-	v.Tooltip = "WG Client · " + v.Status
+	v.Tooltip = app.Name + " · " + v.Status
 	if r := []rune(v.Tooltip); len(r) > 120 { // the shell limit is 128
 		v.Tooltip = string(r[:120]) + "…"
 	}
@@ -195,5 +197,5 @@ func (t *trayState) notification(data json.RawMessage, nameOf func(id string) st
 	if tmpl == "" || name == "" {
 		return "", ""
 	}
-	return "WG Client", fmt.Sprintf(tmpl, name)
+	return app.Name, fmt.Sprintf(tmpl, name)
 }

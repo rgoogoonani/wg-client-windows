@@ -3,7 +3,7 @@ import type { MessageKey } from "./en";
 // Persian strings (default language). Plain words for people who have never
 // set up a VPN.
 export const fa: Record<MessageKey, string> = {
-  "app.name": "WG Client",
+  "app.name": "Green Ping Client",
   "nav.home": "خانه",
   "nav.configs": "کانفیگ‌ها",
   "nav.games": "سرورهای بازی",
@@ -240,12 +240,12 @@ export const fa: Record<MessageKey, string> = {
   "settings.about": "درباره",
   "settings.version": "نسخه {v}",
 
-  "service.down": "سرویس WG Client اجرا نیست",
+  "service.down": "سرویس Green Ping Client اجرا نیست",
   "service.downHint": "بخش پس‌زمینه برنامه برای اتصال لازم است. «تعمیر» آن را دوباره راه می‌اندازد.",
   "service.repair": "تعمیر",
   "service.retry": "تلاش دوباره",
 
-  "onboard.welcome": "به WG Client خوش آمدید",
+  "onboard.welcome": "به Green Ping Client خوش آمدید",
   "onboard.intro": "یک VPN ساده و سریع برای کار روزمره و بازی.",
   "onboard.step1": "کانفیگ‌ها را اضافه کنید",
   "onboard.step1Hint": "فایل یا زیپ را اینجا بکشید یا لینکی که فروشنده داده را بچسبانید.",
@@ -278,12 +278,12 @@ export const fa: Record<MessageKey, string> = {
   "err.tunnel_failed": "اتصال برقرار نشد.",
   "err.credentials_required": "این کانفیگ نام کاربری و رمز لازم دارد.",
   "err.auth_failed": "نام کاربری یا رمز اشتباه است.",
-  "err.openvpn_missing": "OpenVPN نصب نیست. WG Client را دوباره نصب کنید.",
-  "err.driver_missing": "درایور شبکه نصب نیست. WG Client را دوباره نصب کنید.",
+  "err.openvpn_missing": "OpenVPN نصب نیست. Green Ping Client را دوباره نصب کنید.",
+  "err.driver_missing": "درایور شبکه نصب نیست. Green Ping Client را دوباره نصب کنید.",
   "err.config_invalid": "این کانفیگ معتبر نیست.",
   "err.adapter_in_use": "برنامه VPN دیگری از کارت شبکه استفاده می‌کند. آن را ببندید و دوباره امتحان کنید.",
   "err.tls_failed": "ارتباط امن با سرور برقرار نشد.",
-  "err.service_unavailable": "سرویس WG Client اجرا نیست.",
+  "err.service_unavailable": "سرویس Green Ping Client اجرا نیست.",
   "err.connect_required": "برای تست این کانفیگ اول به آن وصل شوید.",
   "err.not_found": "پیدا نشد.",
   "err.unknown": "مشکلی پیش آمد.",

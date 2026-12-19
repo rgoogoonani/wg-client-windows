@@ -3,21 +3,10 @@ import { useEffect, useRef } from "react";
 import { inWails, wails } from "../api/transport";
 import { t } from "../i18n";
 import { act, go, importFiles, setState, useStore, type Page } from "../store";
+import logoUrl from "../assets/logo.png";
 
 export function Logo({ size = 20 }: { size?: number }) {
-  return (
-    <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <defs>
-        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#7c5cff" />
-          <stop offset="0.6" stopColor="#5b8cff" />
-          <stop offset="1" stopColor="#22d3ee" />
-        </linearGradient>
-      </defs>
-      <path d="M16 2 4 6.5v8.6c0 7.3 5.1 13.3 12 14.9 6.9-1.6 12-7.6 12-14.9V6.5L16 2Z" fill="url(#lg)" />
-      <path d="M9.5 11.5 12.2 21l3.8-7 3.8 7 2.7-9.5" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+  return <img className="logo" src={logoUrl} width={size} height={size} alt="" aria-hidden draggable={false} />;
 }
 
 export function TitleBar() {

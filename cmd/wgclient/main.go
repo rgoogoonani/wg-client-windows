@@ -1,4 +1,4 @@
-// Command wgclient is WG Client: the desktop app (default), the background
+// Command wgclient is Green Ping Client: the desktop app (default), the background
 // service (/service) and the service installer (/installservice,
 // /uninstallservice) in one executable.
 package main

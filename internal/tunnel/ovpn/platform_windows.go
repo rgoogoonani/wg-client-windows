@@ -31,8 +31,8 @@ import (
 // driver it needs (DCO when the config allows it, TAP otherwise); these
 // make sure one of each exists.
 const (
-	DCOAdapterName = "WG Client OpenVPN"
-	TAPAdapterName = "WG Client OpenVPN TAP"
+	DCOAdapterName = "Green Ping Client OpenVPN"
+	TAPAdapterName = "Green Ping Client OpenVPN TAP"
 	dcoHWID        = "ovpn-dco"
 	tapHWID        = `root\tap0901`
 )
@@ -40,7 +40,7 @@ const (
 // TestAdapterNames are the extra TAP adapters for test connections, which
 // run next to the real one (see Driver.Probe). The service runs at most
 // len(TestAdapterNames) tests at a time.
-var TestAdapterNames = []string{"WG Client OpenVPN Test 1", "WG Client OpenVPN Test 2"}
+var TestAdapterNames = []string{"Green Ping Client OpenVPN Test 1", "Green Ping Client OpenVPN Test 2"}
 
 // probeMetric is the interface metric of an adapter in use by a test
 // connection: its network loses to every other route to the same place
@@ -161,7 +161,7 @@ func openVPNAdapters() (adapterKind, map[string]bool) {
 
 var adapterMu sync.Mutex
 
-// ensureAdapters creates the WG Client adapters with OpenVPN's tapctl
+// ensureAdapters creates the app's adapters with OpenVPN's tapctl
 // when they are missing (with probe, also the test adapters). It returns
 // which drivers can be used.
 func ensureAdapters(ctx context.Context, exe string, probe bool) (adapterKind, error) {

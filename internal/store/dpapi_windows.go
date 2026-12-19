@@ -13,6 +13,7 @@ import (
 // as SYSTEM on this machine can decrypt it.
 type DPAPIProtector struct{}
 
+// Kept from the first beta (WG Client) so its secrets still open.
 var dpapiEntropy = []byte("wg-client profile v1")
 
 func blob(b []byte) *windows.DataBlob {

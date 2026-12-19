@@ -168,7 +168,7 @@ func TestImportExportAndSettingsOverIPC(t *testing.T) {
 
 	var info map[string]any
 	h.call(t, "app.info", nil, &info)
-	if info["name"] != "WG Client" {
+	if info["name"] != "Green Ping Client" {
 		t.Fatalf("app.info = %v", info)
 	}
 

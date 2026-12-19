@@ -1,9 +1,11 @@
-; WG Client installer (NSIS 3). Built by packaging/windows/build.sh, which
-; stages the files and passes VERSION, STAGE and OUTFILE.
+; Green Ping Client installer (NSIS 3). Built by packaging/windows/build.sh,
+; which stages the files and passes VERSION, STAGE and OUTFILE.
 ;
-; Installs: wgclient.exe (app + service), wintun.dll, OpenVPN 2.7 (openvpn.exe,
-; tapctl.exe, libraries) and its ovpn-dco and tap-windows6 drivers. User data
-; in %ProgramData%\WG Client is kept on uninstall.
+; Installs: GreenPingClient.exe (app + service), wintun.dll, OpenVPN 2.7
+; (openvpn.exe, tapctl.exe, libraries) and its ovpn-dco and tap-windows6
+; drivers. User data in %ProgramData%\Green Ping Client is kept on uninstall.
+; The first beta (called WG Client) is removed first; the service takes over
+; its data.
 
 Unicode true
 ManifestDPIAware true
@@ -20,14 +22,17 @@ SetCompressor /SOLID lzma
   !define STAGE "stage"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "WGClient-${VERSION}-setup.exe"
+  !define OUTFILE "Green-Ping-Client-${VERSION}-setup.exe"
 !endif
 
-!define NAME "WG Client"
-!define EXE "wgclient.exe"
-!define SERVICE "WGClientService"
-!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WGClient"
+!define NAME "Green Ping Client"
+!define EXE "GreenPingClient.exe"
+!define SERVICE "GreenPingClient"
+!define RUNVALUE "GreenPingClient"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\GreenPingClient"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
+; The first beta, called WG Client.
+!define OLDUNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WGClient"
 !define WEBVIEW2 "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 !include "MUI2.nsh"
@@ -47,7 +52,7 @@ VIAddVersionKey /LANG=1033 "ProductName" "${NAME}"
 VIAddVersionKey /LANG=1033 "FileDescription" "${NAME} setup"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=1033 "LegalCopyright" "WG Client contributors"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Green Ping Client contributors"
 
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
@@ -66,10 +71,10 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "WG Client contributors"
 !insertmacro MUI_LANGUAGE "Farsi"
 !insertmacro MUI_LANGUAGE "English"
 
-LangString NeedsWin10 ${LANG_FARSI} "WG Client به ویندوز ۱۰ یا ۱۱ (۶۴ بیتی) نیاز دارد."
-LangString NeedsWin10 ${LANG_ENGLISH} "WG Client needs 64-bit Windows 10 or 11."
-LangString ServiceFailed ${LANG_FARSI} "سرویس WG Client نصب نشد. برنامه را دوباره نصب کنید یا با پشتیبانی تماس بگیرید."
-LangString ServiceFailed ${LANG_ENGLISH} "The WG Client service could not be installed. Run the setup again or contact support."
+LangString NeedsWin10 ${LANG_FARSI} "Green Ping Client به ویندوز ۱۰ یا ۱۱ (۶۴ بیتی) نیاز دارد."
+LangString NeedsWin10 ${LANG_ENGLISH} "Green Ping Client needs 64-bit Windows 10 or 11."
+LangString ServiceFailed ${LANG_FARSI} "سرویس Green Ping Client نصب نشد. برنامه را دوباره نصب کنید یا با پشتیبانی تماس بگیرید."
+LangString ServiceFailed ${LANG_ENGLISH} "The Green Ping Client service could not be installed. Run the setup again or contact support."
 LangString WebView2 ${LANG_FARSI} "در حال نصب Microsoft Edge WebView2 (برای نمایش برنامه)…"
 LangString WebView2 ${LANG_ENGLISH} "Installing Microsoft Edge WebView2 (needed to show the app)…"
 LangString Drivers ${LANG_FARSI} "در حال نصب درایورهای شبکه…"
@@ -99,13 +104,32 @@ FunctionEnd
   Sleep 500
 !macroend
 
+!macro DeleteAdapter NAME
+  nsExec::ExecToLog '"$INSTDIR\openvpn\tapctl.exe" delete "${NAME}"'
+  Pop $0
+!macroend
+
 Function LaunchApp
   ; explorer.exe starts the app without the installer's administrator rights.
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXE}"'
 FunctionEnd
 
+; Removes the first beta (WG Client) with its own uninstaller, which keeps
+; the user's data for the new service to take over.
+Function RemoveOldBeta
+  ReadRegStr $0 HKLM "${OLDUNINSTKEY}" "InstallLocation"
+  ${If} $0 != ""
+  ${AndIf} ${FileExists} "$0\uninstall.exe"
+    ExecWait '"$0\uninstall.exe" /S _?=$0'
+    RMDir /r "$0"
+  ${EndIf}
+  DeleteRegKey HKLM "${OLDUNINSTKEY}"
+  DeleteRegValue HKCU "${RUNKEY}" "WGClient"
+FunctionEnd
+
 Section "Install"
   SetShellVarContext all
+  Call RemoveOldBeta
   !insertmacro StopApp
 
   SetOutPath "$INSTDIR"
@@ -162,12 +186,12 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\icon.ico"
   ; Same value name as the app's own "start with Windows" switch.
-  WriteRegStr HKCU "${RUNKEY}" "WGClient" '"$INSTDIR\${EXE}" /minimized'
+  WriteRegStr HKCU "${RUNKEY}" "${RUNVALUE}" '"$INSTDIR\${EXE}" /minimized'
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "WG Client"
+  WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "Green Ping Client"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -187,15 +211,15 @@ Section "Uninstall"
   Pop $0
   nsExec::Exec 'taskkill /F /T /IM ${EXE}'
   Pop $0
-  nsExec::ExecToLog '"$INSTDIR\openvpn\tapctl.exe" delete "WG Client OpenVPN"'
-  Pop $0
-  nsExec::ExecToLog '"$INSTDIR\openvpn\tapctl.exe" delete "WG Client OpenVPN TAP"'
-  Pop $0
+  !insertmacro DeleteAdapter "${NAME} OpenVPN"
+  !insertmacro DeleteAdapter "${NAME} OpenVPN TAP"
+  !insertmacro DeleteAdapter "${NAME} OpenVPN Test 1"
+  !insertmacro DeleteAdapter "${NAME} OpenVPN Test 2"
   Sleep 500
 
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
-  DeleteRegValue HKCU "${RUNKEY}" "WGClient"
+  DeleteRegValue HKCU "${RUNKEY}" "${RUNVALUE}"
   DeleteRegKey HKLM "${UNINSTKEY}"
   RMDir /r "$INSTDIR"
 SectionEnd

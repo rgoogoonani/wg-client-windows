@@ -643,7 +643,7 @@ func (c *Core) exportZip(ids []string) (map[string]string, error) {
 	if n == 0 {
 		return nil, rpcErr("not_found", "no profiles to export")
 	}
-	name := fmt.Sprintf("wg-client-backup-%s.zip", time.Now().Format("2006-01-02"))
+	name := fmt.Sprintf("green-ping-backup-%s.zip", time.Now().Format("2006-01-02"))
 	if n == 1 && len(ids) == 1 {
 		for k := range used {
 			name = strings.TrimSuffix(k, filepath.Ext(k)) + ".zip"

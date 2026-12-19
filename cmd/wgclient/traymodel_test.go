@@ -34,7 +34,7 @@ func TestTrayView(t *testing.T) {
 		t.Fatal("language change not reported")
 	}
 	v := s.view()
-	if v.Icon != "on" || v.Status != "Connected: Germany" || v.Tooltip != "WG Client · Connected: Germany" || v.Labels["disconnect"] != "Disconnect" {
+	if v.Icon != "on" || v.Status != "Connected: Germany" || v.Tooltip != "Green Ping Client · Connected: Germany" || v.Labels["disconnect"] != "Disconnect" {
 		t.Fatalf("connected: %+v", v)
 	}
 	s.setProfiles([]trayProfile{{ID: "b", Name: "B", Order: 2}, {ID: "a", Name: "A", Order: 1}})
@@ -55,7 +55,7 @@ func TestTrayView(t *testing.T) {
 func TestTrayNotification(t *testing.T) {
 	s := trayState{lang: "fa"}
 	title, body := s.notification(raw(map[string]any{"kind": "connected", "data": map[string]string{"profile": "Germany"}}), nil)
-	if title != "WG Client" || body != "به «Germany» وصل شدید" {
+	if title != "Green Ping Client" || body != "به «Germany» وصل شدید" {
 		t.Fatalf("%q %q", title, body)
 	}
 	_, body = s.notification(raw(map[string]any{"kind": "failover", "data": map[string]string{"from": "a", "to": "b"}}), func(id string) string { return map[string]string{"b": "Turkey"}[id] })

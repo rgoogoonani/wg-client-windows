@@ -360,7 +360,7 @@ func (d *desktop) registerLocal() {
 		if p.Enabled != nil {
 			var err error
 			if *p.Enabled {
-				err = d.app.Autostart.EnableWithOptions(application.AutostartOptions{Identifier: "WGClient", Arguments: []string{"/minimized"}})
+				err = d.app.Autostart.EnableWithOptions(application.AutostartOptions{Identifier: "GreenPingClient", Arguments: []string{"/minimized"}})
 			} else {
 				err = d.app.Autostart.Disable()
 			}

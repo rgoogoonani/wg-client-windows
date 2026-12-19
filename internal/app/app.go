@@ -2,16 +2,23 @@
 package app
 
 // Name is the product name shown to users.
-const Name = "WG Client"
+const Name = "Green Ping Client"
+
+// LegacyName is the name of the first beta (WG Client): its data folder is
+// taken over and its service removed on upgrade.
+const LegacyName = "WG Client"
 
 // Version is set at build time with -ldflags "-X .../internal/app.Version=1.2.3".
 var Version = "0.0.0-dev"
 
 // ServiceName is the Windows service name.
-const ServiceName = "WGClientService"
+const ServiceName = "GreenPingClient"
+
+// LegacyServiceName is the first beta's service.
+const LegacyServiceName = "WGClientService"
 
 // PipeName is the named pipe the service listens on.
-const PipeName = `\\.\pipe\WGClient\service`
+const PipeName = `\\.\pipe\GreenPingClient\service`
 
 // ReleasesAPI lists published releases (used for update checks).
 const ReleasesAPI = "https://api.github.com/repos/rgoogoonani/wg-client/releases"

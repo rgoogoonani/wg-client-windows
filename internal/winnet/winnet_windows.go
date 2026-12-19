@@ -3,7 +3,7 @@
 /* SPDX-License-Identifier: MIT
  *
  * Copyright (C) 2019-2021 WireGuard LLC. All Rights Reserved.
- * Copyright (C) 2026 WG Client authors.
+ * Copyright (C) 2026 Green Ping Client authors.
  *
  * Adapted from wireguard-windows / amneziawg-windows tunnel helpers.
  */
