@@ -1,0 +1,49 @@
+import { en, type MessageKey } from "./en";
+import { fa } from "./fa";
+
+export type Lang = "fa" | "en";
+export type { MessageKey };
+
+const dicts: Record<Lang, Record<MessageKey, string>> = { fa, en };
+
+let current: Lang = "fa";
+export function setLang(l: Lang) {
+  current = l;
+  document.documentElement.lang = l;
+  document.documentElement.dir = l === "fa" ? "rtl" : "ltr";
+}
+export function lang(): Lang {
+  return current;
+}
+
+const faDigits = "۰۱۲۳۴۵۶۷۸۹";
+/** Converts ASCII digits (and the decimal point) to Persian in fa mode. */
+export function digits(s: string | number): string {
+  const str = String(s);
+  if (current !== "fa") return str;
+  return str.replace(/[0-9]/g, (d) => faDigits[Number(d)]).replace(/(\d|[۰-۹])\.(?=[0-9۰-۹])/g, "$1٫");
+}
+
+export function t(key: MessageKey, vars?: Record<string, string | number>): string {
+  let s = dicts[current][key] ?? en[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      s = s.split(`{${k}}`).join(typeof v === "number" ? digits(v) : v);
+    }
+  }
+  return s;
+}
+
+/** Translates a stable error code from the service. */
+export function errorText(code?: string, fallback?: string): string {
+  if (!code) return fallback ?? t("err.unknown");
+  const key = `err.${code}` as MessageKey;
+  if (key in en) return t(key);
+  return fallback || t("err.unknown");
+}
+
+/** Localized text from data files ({en, fa}). */
+export function local(text?: { en: string; fa?: string }): string {
+  if (!text) return "";
+  return current === "fa" && text.fa ? text.fa : text.en;
+}

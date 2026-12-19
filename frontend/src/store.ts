@@ -1,0 +1,336 @@
+import { useSyncExternalStore } from "react";
+import { ApiError, call, subscribe } from "./api/transport";
+import type {
+  GameRanking,
+  GamesInfo,
+  ImportResult,
+  MonitorSnapshot,
+  ProbeResult,
+  Profile,
+  ServiceEvent,
+  Settings,
+  Status,
+} from "./api/types";
+import { errorText, setLang, t, type MessageKey } from "./i18n";
+
+export type Page = "home" | "configs" | "games" | "monitor" | "usage" | "apps" | "settings";
+
+export interface Toast {
+  id: number;
+  kind: "info" | "success" | "error";
+  text: string;
+}
+
+export interface GameTestState {
+  running: boolean;
+  gameId?: string;
+  regionId?: string;
+  total: number;
+  done: number;
+  ranking?: GameRanking;
+  entries: GameRanking["entries"];
+}
+
+export interface State {
+  serviceUp: boolean | null; // null: not known yet
+  info: { version?: string; [k: string]: unknown };
+  status: Status;
+  profiles: Profile[];
+  settings: Settings | null;
+  quality: Record<string, ProbeResult>;
+  probing: boolean;
+  games: GamesInfo | null;
+  gameTest: GameTestState;
+  monitor: MonitorSnapshot | null;
+  smart: { state?: string; profileId?: string; error?: string };
+  page: Page;
+  toasts: Toast[];
+  speed: { t: number; rx: number; tx: number }[]; // last 60 s of rates
+  dragging: boolean;
+}
+
+const initialStatus: Status = { state: "disconnected", rx: 0, tx: 0, rxRate: 0, txRate: 0, split: false, killSwitch: false };
+
+let state: State = {
+  serviceUp: null,
+  info: {},
+  status: initialStatus,
+  profiles: [],
+  settings: null,
+  quality: {},
+  probing: false,
+  games: null,
+  gameTest: { running: false, total: 0, done: 0, entries: [] },
+  monitor: null,
+  smart: {},
+  page: pageFromHash(),
+  toasts: [],
+  speed: [],
+  dragging: false,
+};
+
+function pageFromHash(): Page {
+  const h = (typeof location !== "undefined" ? location.hash : "").replace(/^#\/?/, "");
+  const pages: Page[] = ["home", "configs", "games", "monitor", "usage", "apps", "settings"];
+  return (pages as string[]).includes(h) ? (h as Page) : "home";
+}
+
+const listeners = new Set<() => void>();
+function emit() {
+  for (const l of listeners) l();
+}
+export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  const p = typeof patch === "function" ? patch(state) : patch;
+  state = { ...state, ...p };
+  emit();
+}
+export function getState(): State {
+  return state;
+}
+export function useStore<T>(sel: (s: State) => T): T {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => sel(state),
+  );
+}
+
+// ---- toasts ----------------------------------------------------------------
+
+let toastId = 0;
+export function toast(text: string, kind: Toast["kind"] = "info", ms = 4500) {
+  const id = ++toastId;
+  setState((s) => ({ toasts: [...s.toasts, { id, kind, text }] }));
+  setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), ms);
+}
+
+export function showError(e: unknown) {
+  if (e instanceof ApiError) toast(errorText(e.code, e.message), "error", 6500);
+  else toast(t("err.unknown"), "error");
+}
+
+/** Calls the service and shows failures as a toast. */
+export async function act<T>(method: string, params?: unknown): Promise<T | undefined> {
+  try {
+    return await call<T>(method, params);
+  } catch (e) {
+    showError(e);
+    return undefined;
+  }
+}
+
+// ---- navigation ------------------------------------------------------------
+
+export function go(page: Page) {
+  if (location.hash !== `#/${page}`) history.replaceState(null, "", `#/${page}`);
+  setState({ page });
+}
+
+// ---- data loading ----------------------------------------------------------
+
+export async function loadProfiles() {
+  try {
+    const profiles = await call<Profile[]>("profiles.list");
+    setState({ profiles: profiles ?? [] });
+  } catch {
+    /* service down: the banner explains */
+  }
+}
+
+export async function loadSettings() {
+  try {
+    const settings = await call<Settings>("settings.get");
+    applySettings(settings);
+  } catch {
+    /* ignore */
+  }
+}
+
+function applySettings(settings: Settings) {
+  setLang(settings.language === "en" ? "en" : "fa");
+  applyTheme(settings.theme);
+  setState({ settings });
+}
+
+let mq: MediaQueryList | null = null;
+export function applyTheme(theme: Settings["theme"]) {
+  const root = document.documentElement;
+  const resolve = () => (theme === "system" ? (mq?.matches ? "light" : "dark") : theme);
+  if (!mq) {
+    mq = window.matchMedia("(prefers-color-scheme: light)");
+    mq.addEventListener("change", () => {
+      const cur = getState().settings?.theme;
+      if (cur === "system") root.dataset.theme = mq?.matches ? "light" : "dark";
+    });
+  }
+  root.dataset.theme = resolve();
+}
+
+export async function saveSettings(patch: Partial<Settings>) {
+  const s = await act<Settings>("settings.set", patch);
+  if (s) applySettings(s);
+  return s;
+}
+
+async function loadAll() {
+  const [info, status, quality] = await Promise.all([
+    call<State["info"]>("app.info").catch(() => ({})),
+    call<Status>("status.get").catch(() => initialStatus),
+    call<Record<string, ProbeResult>>("quality.get").catch(() => ({})),
+  ]);
+  setState({ info, status, quality: quality ?? {} });
+  await Promise.all([loadProfiles(), loadSettings()]);
+  call<GamesInfo>("games.list")
+    .then((games) => setState({ games }))
+    .catch(() => {});
+}
+
+// ---- events ----------------------------------------------------------------
+
+function onEvent(ev: ServiceEvent) {
+  const d = ev.data;
+  switch (ev.type) {
+    case "service": {
+      const up = !!d?.up;
+      const was = state.serviceUp;
+      setState({ serviceUp: up });
+      if (up && was !== true) loadAll();
+      break;
+    }
+    case "status": {
+      const st = d as Status;
+      const now = Date.now();
+      const speed = [...state.speed, { t: now, rx: st.rxRate, tx: st.txRate }].filter((p) => now - p.t <= 60_000);
+      const wasState = state.status.state;
+      setState({ status: st, speed: st.state === "connected" || st.state === "reconnecting" ? speed : [] });
+      if (wasState !== st.state && (st.state === "connected" || st.state === "disconnected")) loadProfiles();
+      break;
+    }
+    case "profiles":
+      loadProfiles();
+      break;
+    case "settings":
+      if (d) applySettings(d as Settings);
+      else loadSettings();
+      break;
+    case "probe":
+      if (d?.state === "start") setState({ probing: true });
+      else if (d?.state === "done") setState({ probing: false });
+      else if (d?.id) setState((s) => ({ quality: { ...s.quality, [d.id]: d as ProbeResult } }));
+      break;
+    case "gametest":
+      if (d?.state === "start")
+        setState({
+          gameTest: { running: true, gameId: d.gameId, regionId: d.regionId, total: (d.ids?.length ?? 0), done: 0, entries: [] },
+        });
+      else if (d?.state === "done")
+        setState((s) => ({
+          gameTest: { ...s.gameTest, running: false, ranking: d.ranking, entries: d.ranking?.entries ?? s.gameTest.entries },
+        }));
+      else if (d?.entry)
+        setState((s) => ({
+          gameTest: { ...s.gameTest, done: s.gameTest.done + 1, entries: [...s.gameTest.entries, d.entry] },
+        }));
+      break;
+    case "games":
+      call<GamesInfo>("games.list")
+        .then((games) => setState({ games }))
+        .catch(() => {});
+      break;
+    case "monitor":
+      setState({ monitor: d as MonitorSnapshot });
+      break;
+    case "smart":
+      setState({ smart: d ?? {} });
+      if (d?.state === "failed") toast(d.error ? `${t("home.smart")}: ${d.error}` : t("err.unknown"), "error");
+      break;
+    case "notify":
+      if (d?.kind === "failover") {
+        const name = state.profiles.find((p) => p.id === d.data?.to)?.name ?? "";
+        toast(t("notify.failover", { name }), "info", 8000);
+      }
+      break;
+  }
+}
+
+let started = false;
+export function start() {
+  if (started) return;
+  started = true;
+  subscribe(onEvent);
+  window.addEventListener("hashchange", () => setState({ page: pageFromHash() }));
+  // A slow tick keeps "connected for" and "ago" labels fresh.
+  setInterval(() => setState({}), 1000);
+}
+
+// ---- actions ---------------------------------------------------------------
+
+export function connect(id?: string) {
+  const target = id ?? state.settings?.lastProfileId ?? state.profiles[0]?.id;
+  if (!target) return;
+  const p = state.profiles.find((x) => x.id === target);
+  if (p?.needsCredentials) {
+    setState({});
+    credentialsFor.value = p;
+    emit();
+    return;
+  }
+  act("tunnel.connect", { id: target });
+}
+
+export function disconnect() {
+  act("tunnel.disconnect");
+}
+
+export function smartConnect() {
+  const g = state.settings?.mode === "gaming" ? state.settings.gaming : undefined;
+  setState({ smart: { state: "testing" } });
+  act("tunnel.smartConnect", g?.gameId ? { gameId: g.gameId, regionId: g.regionId ?? "" } : {});
+}
+
+/** The profile waiting for a username and password (login dialog). */
+export const credentialsFor: { value: Profile | null } = { value: null };
+
+export async function importFiles(files: File[]) {
+  const enc = await Promise.all(
+    files.map(
+      (f) =>
+        new Promise<{ path: string; data: string }>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => {
+            const s = String(r.result);
+            resolve({ path: f.name, data: s.slice(s.indexOf(",") + 1) });
+          };
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(f);
+        }),
+    ),
+  );
+  return reportImport(await act<ImportResult>("profiles.import", { files: enc }));
+}
+
+export async function importText(text: string) {
+  const trimmed = text.trim();
+  if (/^https?:\/\//i.test(trimmed) && !trimmed.includes("\n")) {
+    const r = await act<{ added?: number }>("subscriptions.add", { url: trimmed, name: "" });
+    if (r) toast(t("import.subscription", { n: r.added ?? 0 }), "success");
+    return !!r;
+  }
+  return reportImport(await act<ImportResult>("profiles.import", { text: trimmed }));
+}
+
+function reportImport(r?: ImportResult): boolean {
+  if (!r) return false;
+  const parts = [t("import.result", { n: r.imported.length })];
+  if (r.duplicates) parts.push(t("import.duplicates", { n: r.duplicates }));
+  if (r.skipped.length) parts.push(t("import.skipped", { n: r.skipped.length }));
+  toast(parts.join(" · "), r.imported.length ? "success" : "info");
+  loadProfiles();
+  return r.imported.length > 0 || r.duplicates > 0;
+}
+
+export function tk(key: MessageKey, vars?: Record<string, string | number>) {
+  return t(key, vars);
+}

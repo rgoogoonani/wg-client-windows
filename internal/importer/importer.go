@@ -40,8 +40,8 @@ type Item struct {
 
 // Skipped describes an input that could not be imported.
 type Skipped struct {
-	Source string
-	Reason string
+	Source string `json:"source"`
+	Reason string `json:"reason"`
 }
 
 // Result of an import.
