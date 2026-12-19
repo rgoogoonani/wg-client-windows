@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -21,7 +22,9 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/firewall"
+	"github.com/rgoogoonani/wg-client-windows/internal/split"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
+	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
 
 // Adapter names created for OpenVPN. OpenVPN picks a free adapter of the
@@ -186,10 +189,74 @@ type winPlatform struct {
 	kinds     adapterKind
 	endpoints []netip.AddrPort
 	logf      func(string, ...any)
+	// split: the split engine decides per app; OpenVPN adds no routes and
+	// the VPN is reached by binding sockets to its adapter.
+	split    bool
+	vpnIndex atomic.Uint32
 
 	mu       sync.Mutex
 	firewall bool
 	dnsLUID  winipcfg.LUID
+	routes   []addedRoute
+}
+
+type addedRoute struct {
+	luid winipcfg.LUID
+	dst  netip.Prefix
+	nh   netip.Addr
+}
+
+// splitRouteMetric keeps the VPN adapter's default route below every
+// other one: only sockets bound to the adapter use it.
+const splitRouteMetric = 9000
+
+func (p *winPlatform) addRoute(luid winipcfg.LUID, dst netip.Prefix, nh netip.Addr, metric uint32) error {
+	for _, r := range p.routes {
+		if r.luid == luid && r.dst == dst && r.nh == nh {
+			return nil
+		}
+	}
+	err := luid.AddRoute(dst, nh, metric)
+	if errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
+		return nil // someone else's route; leave it alone
+	}
+	if err != nil {
+		return err
+	}
+	p.routes = append(p.routes, addedRoute{luid, dst, nh})
+	return nil
+}
+
+// routeToServers sends the VPN servers' addresses over the physical
+// network, so OpenVPN's own traffic never enters the capture adapter.
+func (p *winPlatform) routeToServers(endpoints []netip.AddrPort) {
+	gw, _, idx, err := winnet.DefaultGateway4()
+	if err != nil {
+		p.logf("openvpn: no physical gateway for server routes: %v", err)
+		return
+	}
+	luid, err := winipcfg.LUIDFromIndex(idx)
+	if err != nil {
+		return
+	}
+	for _, ep := range endpoints {
+		if !ep.Addr().Is4() {
+			continue
+		}
+		if err := p.addRoute(luid, netip.PrefixFrom(ep.Addr(), 32), gw, 0); err != nil {
+			p.logf("openvpn: route to server %s: %v", ep.Addr(), err)
+		}
+	}
+}
+
+// SplitDialer reaches the internet through the OpenVPN adapter (split
+// mode on Windows).
+func (c *Conn) SplitDialer() split.Dialer {
+	p, ok := c.platform.(*winPlatform)
+	if !ok || !p.split {
+		return nil
+	}
+	return winnet.InterfaceDialer{Index: p.vpnIndex.Load}
 }
 
 func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string) (*winPlatform, error) {
@@ -197,7 +264,7 @@ func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string) (*winP
 	if err != nil {
 		return nil, err
 	}
-	p := &winPlatform{req: req, exe: exe, kinds: kinds, logf: req.Logf}
+	p := &winPlatform{req: req, exe: exe, kinds: kinds, logf: req.Logf, split: req.NeedsSplitEngine()}
 	if p.logf == nil {
 		p.logf = func(string, ...any) {}
 	}
@@ -221,6 +288,11 @@ func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string) (*winP
 			}
 		}
 	}
+	if p.split {
+		p.mu.Lock()
+		p.routeToServers(p.endpoints)
+		p.mu.Unlock()
+	}
 	return p, nil
 }
 
@@ -230,12 +302,20 @@ func (p *winPlatform) Lines() []string {
 		// Only TAP adapters are available.
 		lines = append(lines, "disable-dco")
 	}
+	if p.split {
+		// Routing is ours: OpenVPN adds no routes. The unused route line
+		// makes OpenVPN report the VPN gateway (route_vpn_gateway).
+		lines = append(lines, "route-noexec", "route 0.0.0.0 0.0.0.0 vpn_gateway 9000")
+	}
 	return lines
 }
 
 func (p *winPlatform) Up(c *Conn, info UpInfo) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.split {
+		return p.upSplit(info)
+	}
 	if !info.RedirectGateway {
 		// The server only routes some networks; the rest of the
 		// computer's traffic (and DNS) stays as it is.
@@ -276,6 +356,32 @@ func (p *winPlatform) Up(c *Conn, info UpInfo) error {
 	return nil
 }
 
+func (p *winPlatform) upSplit(info UpInfo) error {
+	luid, err := adapterLUID(info)
+	if err != nil {
+		return err
+	}
+	if info.Remote.IsValid() {
+		p.routeToServers([]netip.AddrPort{info.Remote})
+	}
+	nh := netip.IPv4Unspecified()
+	if info.RouteGateway.Is4() {
+		nh = info.RouteGateway
+	}
+	if err := p.addRoute(luid, netip.MustParsePrefix("0.0.0.0/0"), nh, splitRouteMetric); err != nil {
+		return fmt.Errorf("adding the VPN route: %w", err)
+	}
+	// DNS is answered by the split engine; the adapter's own servers would
+	// only be tried (and blocked) by Windows.
+	_ = luid.FlushDNS(windows.AF_INET)
+	row, err := luid.Interface()
+	if err != nil {
+		return err
+	}
+	p.vpnIndex.Store(row.InterfaceIndex)
+	return nil
+}
+
 func adapterLUID(info UpInfo) (winipcfg.LUID, error) {
 	if info.DevIndex > 0 {
 		if luid, err := winipcfg.LUIDFromIndex(uint32(info.DevIndex)); err == nil {
@@ -301,4 +407,9 @@ func (p *winPlatform) Close() {
 		_ = p.dnsLUID.FlushDNS(windows.AF_INET)
 		p.dnsLUID = 0
 	}
+	p.vpnIndex.Store(0)
+	for _, r := range p.routes {
+		_ = r.luid.DeleteRoute(r.dst, r.nh)
+	}
+	p.routes = nil
 }

@@ -4,13 +4,11 @@ package awg
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
@@ -33,10 +31,13 @@ var (
 )
 
 // SplitTunnel routes per application: a capture adapter takes the default
-// route and the split engine sends each flow through the user space
-// AmneziaWG tunnel or directly over the physical network.
+// route and the split engine sends each flow through the VPN (the user
+// space AmneziaWG tunnel, or OpenVPN's adapter) or directly over the
+// physical network.
 type SplitTunnel struct {
-	vpn     *NetTunnel
+	vpn     tunnel.Conn
+	vpnNet  *netstack.Net // AmneziaWG only
+	repin   func(idx uint32)
 	capture tun.Device
 	luid    winipcfg.LUID
 	luidA   atomic.Uint64 // luid for the route watcher goroutine
@@ -61,44 +62,25 @@ func RulesFor(req *tunnel.Request) *split.Rules {
 
 // NeedsSplit reports whether a request needs the split engine (per-app
 // rules or Iranian ranges sent directly).
-func NeedsSplit(req *tunnel.Request) bool {
-	return req.SplitEnabled() || req.Settings.Split.BypassIranIPs
-}
+func NeedsSplit(req *tunnel.Request) bool { return req.NeedsSplitEngine() }
 
-// physicalDialer dials over the physical interface, bypassing the capture
-// adapter.
-type physicalDialer struct{ t *SplitTunnel }
-
-func (d physicalDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	idx := d.t.physIndex.Load()
-	nd := net.Dialer{Control: func(nw, address string, c syscall.RawConn) error {
-		if idx == 0 {
-			return errors.New("no physical network")
-		}
-		var serr error
-		err := c.Control(func(fd uintptr) {
-			fam := winipcfg.AddressFamily(windows.AF_INET)
-			if nw == "tcp6" || nw == "udp6" {
-				fam = windows.AF_INET6
+// physicalDNS returns the physical network's resolvers (used for bypassed
+// domains), read before the capture adapter takes over.
+func physicalDNS() []netip.AddrPort {
+	var directDNS []netip.AddrPort
+	if _, luid, err := winnet.DefaultInterface(windows.AF_INET); err == nil {
+		if servers, err := luid.DNS(); err == nil {
+			for _, a := range servers {
+				if a.Is4() && !a.IsUnspecified() {
+					directDNS = append(directDNS, netip.AddrPortFrom(a, 53))
+				}
 			}
-			serr = SetUnicastInterface(windows.Handle(fd), fam, idx)
-		})
-		if err != nil {
-			return err
 		}
-		return serr
-	}}
-	// The capture adapter carries no IPv6; prefer IPv4 for direct flows.
-	switch network {
-	case "tcp":
-		network = "tcp4"
-	case "udp":
-		network = "udp4"
 	}
-	return nd.DialContext(ctx, network, addr)
+	return directDNS
 }
 
-// StartSplitTunnel brings up the per-application tunnel.
+// StartSplitTunnel brings up the per-application AmneziaWG tunnel.
 func StartSplitTunnel(ctx context.Context, req *tunnel.Request) (*SplitTunnel, error) {
 	cfg := req.Parsed.WG
 	eff := Derive(cfg, req.Settings)
@@ -113,18 +95,7 @@ func StartSplitTunnel(ctx context.Context, req *tunnel.Request) (*SplitTunnel, e
 			t.teardown()
 		}
 	}()
-
-	// Remember the physical network's resolvers for bypassed domains.
-	var directDNS []netip.AddrPort
-	if _, luid, err := winnet.DefaultInterface(windows.AF_INET); err == nil {
-		if servers, err := luid.DNS(); err == nil {
-			for _, a := range servers {
-				if a.Is4() && !a.IsUnspecified() {
-					directDNS = append(directDNS, netip.AddrPortFrom(a, 53))
-				}
-			}
-		}
-	}
+	directDNS := physicalDNS()
 
 	var bindErr error
 	vpn, err := NewNetTunnel(ctx, cfg, NetTunnelOptions{Logf: logf, AfterUp: func(b conn.Bind) {
@@ -148,14 +119,67 @@ func StartSplitTunnel(ctx context.Context, req *tunnel.Request) (*SplitTunnel, e
 	if err != nil {
 		return nil, err
 	}
-	t.vpn = vpn
+	t.vpn, t.vpnNet = vpn, vpn.Net()
+	t.repin = func(idx uint32) {
+		if b, ok := vpn.Bind().(conn.BindSocketToInterface); ok {
+			_ = b.BindSocketToInterface4(idx, false)
+		}
+	}
 	if bindErr != nil {
 		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "watching routes failed: %v", bindErr)
 	}
-
-	nt, err := createWintun(AdapterName, eff.MTU)
-	if err != nil {
+	var vpnDNS []netip.AddrPort
+	for _, a := range eff.DNS {
+		vpnDNS = append(vpnDNS, netip.AddrPortFrom(a, 53))
+	}
+	if err := t.startCapture(req, vpn.Net(), vpnDNS, directDNS, eff.MTU); err != nil {
 		return nil, err
+	}
+	ok = true
+	logf("split tunnel %q is up (mode %s, iran bypass ips=%v domains=%v)", req.Name, req.Settings.Split.Mode, req.Settings.Split.BypassIranIPs, req.Settings.Split.BypassIranDomains)
+	return t, nil
+}
+
+// StartSplitWith runs the split engine in front of an already started VPN
+// connection (OpenVPN): vpnDialer reaches the internet through it.
+func StartSplitWith(req *tunnel.Request, vpn tunnel.Conn, vpnDialer split.Dialer, vpnDNS []netip.Addr, mtu int) (*SplitTunnel, error) {
+	logf := req.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	t := &SplitTunnel{logf: logf, vpn: vpn}
+	var dns []netip.AddrPort
+	for _, a := range vpnDNS {
+		dns = append(dns, netip.AddrPortFrom(a, 53))
+	}
+	physIdx, _, _ := winnet.DefaultInterface(windows.AF_INET)
+	t.physIndex.Store(physIdx)
+	var err error
+	t.watch, err = winnet.WatchDefaultRoute(func() {
+		if idx, _, err := winnet.DefaultInterface(windows.AF_INET, winipcfg.LUID(t.luidA.Load())); err == nil && idx != 0 {
+			t.physIndex.Store(idx)
+		}
+	})
+	if err != nil {
+		t.vpn = nil // the caller still owns it
+		t.teardown()
+		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "watching routes failed: %v", err)
+	}
+	if err := t.startCapture(req, vpnDialer, dns, physicalDNS(), mtu); err != nil {
+		t.vpn = nil
+		t.teardown()
+		return nil, err
+	}
+	logf("split tunnel %q is up over OpenVPN (mode %s)", req.Name, req.Settings.Split.Mode)
+	return t, nil
+}
+
+// startCapture creates the capture adapter and starts the split engine.
+func (t *SplitTunnel) startCapture(req *tunnel.Request, vpnDialer split.Dialer, vpnDNS, directDNS []netip.AddrPort, mtu int) error {
+	logf := t.logf
+	nt, err := createWintun(AdapterName, mtu)
+	if err != nil {
+		return err
 	}
 	t.capture = nt
 	t.luid = winipcfg.LUID(nt.LUID())
@@ -167,49 +191,43 @@ func StartSplitTunnel(ctx context.Context, req *tunnel.Request) (*SplitTunnel, e
 		DNSServers:  []netip.Addr{CaptureDNS},
 		BlockIPv6:   true,
 	}); err != nil {
-		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "enabling firewall rules failed: %v", err)
+		return tunnel.Errorf(tunnel.CodeTunnelFailed, "enabling firewall rules failed: %v", err)
 	}
 	winnet.InterfaceReady(t.luid, 5*time.Second)
 	spec := &winnet.Spec{
 		Addresses:    []netip.Prefix{CapturePrefix},
 		Routes:       []winnet.Route{{Dst: netip.MustParsePrefix("0.0.0.0/1")}, {Dst: netip.MustParsePrefix("128.0.0.0/1")}},
 		DNS:          []netip.Addr{CaptureDNS},
-		MTU:          eff.MTU,
+		MTU:          mtu,
 		LowestMetric: true,
 	}
 	if err := winnet.Configure(windows.AF_INET, t.luid, spec); err != nil {
-		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "configuring the capture adapter failed: %v", err)
+		return tunnel.Errorf(tunnel.CodeTunnelFailed, "configuring the capture adapter failed: %v", err)
 	}
-	nt.ForceMTU(eff.MTU)
+	nt.ForceMTU(mtu)
 	// Re-pin now that the capture adapter exists (it must be excluded).
 	if idx, _, err := winnet.DefaultInterface(windows.AF_INET, t.luid); err == nil && idx != 0 {
 		t.physIndex.Store(idx)
-		if b, ok := vpn.Bind().(conn.BindSocketToInterface); ok {
-			_ = b.BindSocketToInterface4(idx, false)
+		if t.repin != nil {
+			t.repin(idx)
 		}
 	}
 
-	var vpnDNS []netip.AddrPort
-	for _, a := range eff.DNS {
-		vpnDNS = append(vpnDNS, netip.AddrPortFrom(a, 53))
-	}
 	t.engine, err = split.Start(split.Options{
 		Device:  nt,
-		MTU:     eff.MTU,
+		MTU:     mtu,
 		DNSAddr: CaptureDNS,
-		VPN:     vpn.Net(),
-		Direct:  physicalDialer{t},
+		VPN:     vpnDialer,
+		Direct:  winnet.InterfaceDialer{Index: t.physIndex.Load},
 		Owner:   split.NewWindowsOwner(),
 		Rules:   RulesFor(req),
 		DNS:     split.DNSConfig{VPN: vpnDNS, Direct: directDNS},
 		Logf:    logf,
 	})
 	if err != nil {
-		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "starting the split engine failed: %v", err)
+		return tunnel.Errorf(tunnel.CodeTunnelFailed, "starting the split engine failed: %v", err)
 	}
-	ok = true
-	logf("split tunnel %q is up (mode %s, iran bypass ips=%v domains=%v)", req.Name, req.Settings.Split.Mode, req.Settings.Split.BypassIranIPs, req.Settings.Split.BypassIranDomains)
-	return t, nil
+	return nil
 }
 
 func (t *SplitTunnel) teardown() {
@@ -257,8 +275,18 @@ func (t *SplitTunnel) DialContext(ctx context.Context, network, addr string) (ne
 	return t.vpn.DialContext(ctx, network, addr)
 }
 
-// Net exposes the VPN network stack (used by game and quality probes).
-func (t *SplitTunnel) Net() *netstack.Net { return t.vpn.Net() }
+// Net exposes the VPN network stack (used by game and quality probes);
+// nil over OpenVPN.
+func (t *SplitTunnel) Net() *netstack.Net { return t.vpnNet }
+
+// TunnelAddr is the VPN address over OpenVPN (probes sourced from it use
+// the VPN adapter).
+func (t *SplitTunnel) TunnelAddr() netip.Addr {
+	if a, ok := t.vpn.(interface{ TunnelAddr() netip.Addr }); ok {
+		return a.TunnelAddr()
+	}
+	return netip.Addr{}
+}
 
 // Close implements tunnel.Conn.
 func (t *SplitTunnel) Close() error {

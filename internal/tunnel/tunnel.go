@@ -40,6 +40,12 @@ func (r *Request) SplitEnabled() bool {
 	return r.Settings.Split.Mode == store.SplitInclude || r.Settings.Split.Mode == store.SplitExclude
 }
 
+// NeedsSplitEngine reports whether the connection must go through the split
+// engine: per-app rules, or Iranian addresses sent directly.
+func (r *Request) NeedsSplitEngine() bool {
+	return r.SplitEnabled() || r.Settings.Split.BypassIranIPs
+}
+
 // Snapshot is a point-in-time view of a driver connection.
 type Snapshot struct {
 	Rx, Tx uint64 // cumulative bytes since the connection started

@@ -66,6 +66,8 @@ type UpInfo struct {
 	// RedirectGateway / RedirectIPv6 are set when all traffic of that
 	// family goes through the VPN.
 	RedirectGateway, RedirectIPv6 bool
+	// RouteGateway is the VPN-side next hop for routes (route_vpn_gateway).
+	RouteGateway netip.Addr
 	// DNS lists the DNS servers pushed by the server.
 	DNS []netip.Addr
 	// Remote is the server address in use.
@@ -79,6 +81,7 @@ func parseUpInfo(env map[string]string) UpInfo {
 	u.DevIndex, _ = strconv.Atoi(env["dev_idx"])
 	u.LocalIP, _ = netip.ParseAddr(env["ifconfig_local"])
 	u.LocalIPv6, _ = netip.ParseAddr(env["ifconfig_ipv6_local"])
+	u.RouteGateway, _ = netip.ParseAddr(env["route_vpn_gateway"])
 	u.RedirectGateway = env["redirect_gateway"] == "1" || env["route_redirect_gateway_ipv4"] == "1" || env["route_redirect_gateway_ipv4"] == "2"
 	u.RedirectIPv6 = env["route_redirect_gateway_ipv6"] == "1" || env["route_redirect_gateway_ipv6"] == "2"
 	seen := map[netip.Addr]bool{}

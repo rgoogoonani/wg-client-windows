@@ -294,19 +294,9 @@ func BindToDefaultInterface(network string, c syscall.RawConn, exclude ...winipc
 	return serr
 }
 
-const (
-	ipUnicastIf   = 31 // IP_UNICAST_IF
-	ipv6UnicastIf = 31 // IPV6_UNICAST_IF
-)
-
 // SetUnicastInterface binds a socket to an interface index.
 func SetUnicastInterface(s windows.Handle, family winipcfg.AddressFamily, index uint32) error {
-	if family == windows.AF_INET {
-		// IP_UNICAST_IF takes the index in network byte order.
-		be := (index&0xff)<<24 | (index&0xff00)<<8 | (index&0xff0000)>>8 | index>>24
-		return windows.SetsockoptInt(s, windows.IPPROTO_IP, ipUnicastIf, int(be))
-	}
-	return windows.SetsockoptInt(s, windows.IPPROTO_IPV6, ipv6UnicastIf, int(index))
+	return winnet.SetUnicastInterface(s, family, index)
 }
 
 var _ tunnel.Conn = (*FullTunnel)(nil)

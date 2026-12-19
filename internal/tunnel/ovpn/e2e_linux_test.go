@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
 	"github.com/rgoogoonani/wg-client-windows/internal/testutil/ovpnserver"
@@ -170,5 +173,44 @@ func TestE2EOpenVPNCertificateOnly(t *testing.T) {
 	waitUp(t, conn)
 	if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
 		t.Fatalf("body %q", got)
+	}
+}
+
+// Split mode on Windows starts OpenVPN with route-noexec and reaches the
+// VPN by binding sockets to its adapter; check OpenVPN still reports the
+// adapter and the VPN gateway in that mode.
+func TestE2EOpenVPNRouteNoExec(t *testing.T) {
+	srv := ovpnserver.Start(t, ovpnserver.Options{})
+	d := realDriver(t)
+	rec := &recorder{lines: []string{"route-noexec", "route 0.0.0.0 0.0.0.0 vpn_gateway 9000"}}
+	d.Platform = func(ctx context.Context, req *tunnel.Request) (Platform, error) { return rec, nil }
+	conn, err := d.Connect(context.Background(), newRequest(t, srv.ClientConfig(false), store.Secret{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitUp(t, conn)
+	ups, _ := rec.state()
+	if len(ups) != 1 || ups[0].Dev == "" || ups[0].RouteGateway.String() != srv.Gateway {
+		t.Fatalf("up info %+v (gateway %s)", ups, srv.Gateway)
+	}
+	dev := ups[0].Dev
+	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: func(network, address string, c syscall.RawConn) error {
+		var serr error
+		err := c.Control(func(fd uintptr) { serr = unix.BindToDevice(int(fd), dev) })
+		if err != nil {
+			return err
+		}
+		return serr
+	}}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: dialer.DialContext}}
+	resp, err := client.Get("http://" + srv.Gateway + ":8080/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != ovpnserver.Body {
+		t.Fatalf("body %q", b)
 	}
 }
