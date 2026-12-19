@@ -19,6 +19,26 @@ function scaled(v: number, base: number, names: string[]): [string, string] {
   return [digits(n.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")), names[i]];
 }
 
+/** One unit for a whole chart axis: values are divided by div. */
+export function axisUnit(max: number, kind: "bytes" | "rate"): { div: number; unit: string } {
+  const names = kind === "bytes" ? units[lang()] : rateUnits[lang()];
+  const base = kind === "bytes" ? 1024 : 1000;
+  let v = kind === "rate" ? max * 8 : max;
+  let div = kind === "rate" ? 1 / 8 : 1;
+  let i = 0;
+  while (v >= base && i < names.length - 1) {
+    v /= base;
+    div *= base;
+    i++;
+  }
+  return { div, unit: kind === "rate" && lang() === "fa" ? `${names[i]}/ثانیه` : names[i] };
+}
+
+/** Axis tick: at most one decimal, Persian digits. */
+export function tick(v: number): string {
+  return digits(Math.abs(v) >= 10 || Number.isInteger(v) ? Math.round(v) : Math.round(v * 10) / 10);
+}
+
 /** 1536 → "1.5 KB" (data volume, powers of 1024). */
 export function bytes(v: number): string {
   const [n, u] = scaled(Math.max(0, v || 0), 1024, units[lang()]);

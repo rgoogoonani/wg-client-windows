@@ -35,10 +35,11 @@
   --aurora-1: rgba(124, 92, 255, 0.55);
   --aurora-2: rgba(34, 211, 238, 0.32);
   --aurora-3: rgba(244, 114, 182, 0.28);
-  /* charts (validated pair on the dark glass surface, see Chart.tsx) */
+  /* charts: download / upload pair, validated (dataviz validator) on
+     the dark chart surface and the light one below */
   --chart-surface: #151b33;
-  --series-1: #22d3ee;
-  --series-2: #a48bff;
+  --series-1: #0ea5bf;
+  --series-2: #8c6ffc;
   --grid: rgba(255, 255, 255, 0.07);
   --axis: rgba(255, 255, 255, 0.18);
 }
@@ -62,7 +63,7 @@
   --aurora-2: rgba(34, 211, 238, 0.28);
   --aurora-3: rgba(244, 114, 182, 0.22);
   --chart-surface: #f7f8fe;
-  --series-1: #0e9fb8;
+  --series-1: #0b93aa;
   --series-2: #6a4ce2;
   --grid: rgba(17, 21, 42, 0.07);
   --axis: rgba(17, 21, 42, 0.2);
@@ -472,13 +473,12 @@ select.field {
   appearance: none;
   cursor: pointer;
   padding-inline-end: 34px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
-  background-size: 5px 5px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b93b5' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: left 16px center, left 11px center;
+  background-position: left 12px center;
 }
 html[dir="ltr"] select.field {
-  background-position: right 11px center, right 16px center;
+  background-position: right 12px center;
 }
 select.field option {
   background: var(--base-2);
@@ -1359,4 +1359,63 @@ html[dir="rtl"] .bar-fill {
   .home {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---- additions for games, monitor, apps -------------------------------------- */
+:root {
+  --lv-0: #34d399;
+  --lv-1: #a3e635;
+  --lv-2: #facc15;
+  --lv-3: #fb923c;
+  --lv-4: #f87171;
+}
+.metric .v small,
+.hop .ping small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  margin-inline-start: 2px;
+}
+.item.baseline {
+  border-style: dashed;
+  background: transparent;
+}
+.item.compact {
+  padding-block: 8px;
+}
+.best-card {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.12), rgba(124, 92, 255, 0.1)), var(--glass);
+}
+.chip.click.on {
+  color: var(--ink-1);
+  border-color: rgba(124, 92, 255, 0.8);
+  background: linear-gradient(135deg, rgba(124, 92, 255, 0.3), rgba(34, 211, 238, 0.14));
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+.onboard .rank {
+  margin: 0 auto;
+}
+.onboard .step .seg {
+  margin-top: 8px;
+}
+.stat-tiles.five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.stat-tiles.five .tile .row {
+  flex-wrap: wrap;
+  gap: 2px 10px !important;
+}
+@media (max-width: 1100px) {
+  .stat-tiles.five {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.games-grid.scroll {
+  max-height: 212px;
+  overflow-y: auto;
+  padding: 2px;
+  margin: -2px;
 }

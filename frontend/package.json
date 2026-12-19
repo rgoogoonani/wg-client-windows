@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node -e \"require('fs').writeFileSync('dist/.keep', 'placeholder so the Go embed compiles before the first frontend build\\n')\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

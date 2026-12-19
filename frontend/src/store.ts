@@ -5,6 +5,7 @@ import type {
   GamesInfo,
   ImportResult,
   MonitorSnapshot,
+  PingResult,
   ProbeResult,
   Profile,
   ServiceEvent,
@@ -12,6 +13,9 @@ import type {
   Status,
 } from "./api/types";
 import { errorText, setLang, t, type MessageKey } from "./i18n";
+
+/** The profile id of measurements made without the VPN. */
+export const DIRECT = "direct";
 
 export type Page = "home" | "configs" | "games" | "monitor" | "usage" | "apps" | "settings";
 
@@ -31,6 +35,14 @@ export interface GameTestState {
   entries: GameRanking["entries"];
 }
 
+export interface RegionTestState {
+  running: boolean;
+  gameId?: string;
+  profileId?: string;
+  error?: string;
+  items: { regionId: string; result: PingResult }[];
+}
+
 export interface State {
   serviceUp: boolean | null; // null: not known yet
   info: { version?: string; [k: string]: unknown };
@@ -41,6 +53,7 @@ export interface State {
   probing: boolean;
   games: GamesInfo | null;
   gameTest: GameTestState;
+  regionTest: RegionTestState;
   monitor: MonitorSnapshot | null;
   smart: { state?: string; profileId?: string; error?: string };
   page: Page;
@@ -61,6 +74,7 @@ let state: State = {
   probing: false,
   games: null,
   gameTest: { running: false, total: 0, done: 0, entries: [] },
+  regionTest: { running: false, items: [] },
   monitor: null,
   smart: {},
   page: pageFromHash(),
@@ -102,7 +116,8 @@ export function useStore<T>(sel: (s: State) => T): T {
 let toastId = 0;
 export function toast(text: string, kind: Toast["kind"] = "info", ms = 4500) {
   const id = ++toastId;
-  setState((s) => ({ toasts: [...s.toasts, { id, kind, text }] }));
+  // The same message again replaces the old one instead of stacking.
+  setState((s) => ({ toasts: [...s.toasts.filter((x) => x.text !== text), { id, kind, text }] }));
   setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), ms);
 }
 
@@ -133,7 +148,7 @@ export function go(page: Page) {
 export async function loadProfiles() {
   try {
     const profiles = await call<Profile[]>("profiles.list");
-    setState({ profiles: profiles ?? [] });
+    setState({ profiles: (profiles ?? []).map((p) => ({ ...p, lastUsedAt: p.lastUsedAt?.startsWith("0001") ? undefined : p.lastUsedAt })) });
   } catch {
     /* service down: the banner explains */
   }
@@ -148,7 +163,18 @@ export async function loadSettings() {
   }
 }
 
-function applySettings(settings: Settings) {
+/** Go encodes empty lists as null; the UI always gets arrays. */
+function normalizeSettings(s: Settings): Settings {
+  return { ...s, customDns: s.customDns ?? [], split: { ...s.split, apps: s.split?.apps ?? [] }, gaming: s.gaming ?? { includeDiscord: true, pauseBackground: true, quietNotifications: true } };
+}
+
+export function normalizeGames(g: GamesInfo | null): GamesInfo | null {
+  if (!g) return g;
+  return { ...g, games: (g.games ?? []).map((x) => ({ ...x, platforms: x.platforms ?? [], regions: (x.regions ?? []).map((r) => ({ ...r, targets: r.targets ?? [] })) })) };
+}
+
+function applySettings(raw: Settings) {
+  const settings = normalizeSettings(raw);
   setLang(settings.language === "en" ? "en" : "fa");
   applyTheme(settings.theme);
   setState({ settings });
@@ -183,7 +209,7 @@ async function loadAll() {
   setState({ info, status, quality: quality ?? {} });
   await Promise.all([loadProfiles(), loadSettings()]);
   call<GamesInfo>("games.list")
-    .then((games) => setState({ games }))
+    .then((games) => setState({ games: normalizeGames(games) }))
     .catch(() => {});
 }
 
@@ -229,14 +255,26 @@ function onEvent(ev: ServiceEvent) {
         setState((s) => ({
           gameTest: { ...s.gameTest, running: false, ranking: d.ranking, entries: d.ranking?.entries ?? s.gameTest.entries },
         }));
+      else if (d?.state === "cancelled" || d?.error) setState((s) => ({ gameTest: { ...s.gameTest, running: false } }));
       else if (d?.entry)
         setState((s) => ({
-          gameTest: { ...s.gameTest, done: s.gameTest.done + 1, entries: [...s.gameTest.entries, d.entry] },
+          gameTest: {
+            ...s.gameTest,
+            done: s.gameTest.done + (d.entry.profileId === DIRECT ? 0 : 1),
+            entries: [...s.gameTest.entries, d.entry],
+          },
         }));
+      break;
+    case "gameregions":
+      if (d?.state === "start") setState({ regionTest: { running: true, gameId: d.gameId, profileId: d.profileId, items: [] } });
+      else if (d?.state === "done")
+        setState((s) => ({ regionTest: { ...s.regionTest, running: false, error: d.error, items: d.ranking ?? s.regionTest.items } }));
+      else if (d?.regionId && d?.result)
+        setState((s) => ({ regionTest: { ...s.regionTest, items: [...s.regionTest.items, { regionId: d.regionId, result: d.result }] } }));
       break;
     case "games":
       call<GamesInfo>("games.list")
-        .then((games) => setState({ games }))
+        .then((games) => setState({ games: normalizeGames(games) }))
         .catch(() => {});
       break;
     case "monitor":
@@ -321,8 +359,9 @@ export async function importText(text: string) {
   return reportImport(await act<ImportResult>("profiles.import", { text: trimmed }));
 }
 
-function reportImport(r?: ImportResult): boolean {
-  if (!r) return false;
+function reportImport(res?: ImportResult): boolean {
+  if (!res) return false;
+  const r = { ...res, imported: res.imported ?? [], skipped: res.skipped ?? [] };
   const parts = [t("import.result", { n: r.imported.length })];
   if (r.duplicates) parts.push(t("import.duplicates", { n: r.duplicates }));
   if (r.skipped.length) parts.push(t("import.skipped", { n: r.skipped.length }));

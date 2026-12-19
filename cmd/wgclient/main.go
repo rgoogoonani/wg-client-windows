@@ -29,6 +29,16 @@ func main() {
 				dir = os.Args[2]
 			}
 			exit(runDevService(dir))
+		case "--dev-ui":
+			// Development: serve the UI to a browser, talking to --dev-service.
+			dir, addr := "devdata", "127.0.0.1:34115"
+			if len(os.Args) > 2 {
+				dir = os.Args[2]
+			}
+			if len(os.Args) > 3 {
+				addr = os.Args[3]
+			}
+			exit(runDevUI(dir, addr))
 		}
 	}
 	exit(runUI())

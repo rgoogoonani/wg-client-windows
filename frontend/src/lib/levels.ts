@@ -1,4 +1,4 @@
-import type { Grade, Level } from "../api/types";
+import type { Grade, Level, PingResult } from "../api/types";
 import { lang } from "../i18n";
 
 // The user's color scale (green → red), shared with the Android app.
@@ -48,4 +48,11 @@ export function gradeColor(g?: Grade): string {
   if (!g) return "var(--ink-3)";
   const l = gradeLevel[g];
   return l === null ? "var(--ink-3)" : levelColors[l];
+}
+
+/** Same order as gameping.Better: answered first, then score, jitter, loss. */
+export function better(a: PingResult, b: PingResult): number {
+  if (a.ok !== b.ok) return a.ok ? -1 : 1;
+  if (!a.ok) return 0;
+  return a.score - b.score || a.jitterMs - b.jitterMs || a.lossPct - b.lossPct;
 }
