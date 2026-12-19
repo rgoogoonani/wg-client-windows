@@ -69,6 +69,8 @@ func TestE2EOpenVPNCertificateAndLogin(t *testing.T) {
 		t.Run(proto, func(t *testing.T) {
 			srv := ovpnserver.Start(t, ovpnserver.Options{Proto: proto, Auth: true})
 			d := realDriver(t)
+			rec := &recorder{}
+			d.Platform = func(ctx context.Context, req *tunnel.Request) (Platform, error) { return rec, nil }
 			before := tunDevices(t)
 			req := newRequest(t, srv.ClientConfig(true), store.Secret{Username: srv.User, Password: srv.Password})
 			conn, err := d.Connect(context.Background(), req)
@@ -83,6 +85,11 @@ func TestE2EOpenVPNCertificateAndLogin(t *testing.T) {
 			}
 			if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
 				t.Fatalf("body %q", got)
+			}
+			ups, _ := rec.state()
+			if len(ups) != 1 || !strings.HasPrefix(ups[0].Dev, "tun") || ups[0].LocalIP.String() != snap.LocalIP ||
+				ups[0].Remote.String() != srv.Host+":1194" || ups[0].RedirectGateway {
+				t.Fatalf("up info %+v", ups)
 			}
 			if n := len(httpThrough(t, conn, "http://"+srv.Gateway+":8080/big")); n != 256<<10 {
 				t.Fatalf("big body %d bytes", n)
@@ -122,6 +129,9 @@ func TestE2EOpenVPNCertificateAndLogin(t *testing.T) {
 			}
 			if err := conn.Err(); err != nil {
 				t.Fatalf("clean close reported %v", err)
+			}
+			if _, closed := rec.state(); closed != 1 {
+				t.Fatalf("platform closed %d times", closed)
 			}
 			if after := tunDevices(t); after != before {
 				t.Fatalf("tun device left behind:\nbefore %s\nafter %s", before, after)

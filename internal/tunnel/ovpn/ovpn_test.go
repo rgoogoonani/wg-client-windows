@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +99,16 @@ func fakeOpenVPN(scenario string) int {
 		return 1
 	}
 	send(">STATE:1700000000,CONNECTING,,,,,,")
+	upEnv := func(remote string) {
+		send(">UPDOWN:UP")
+		for _, kv := range []string{"dev=WG Client OpenVPN", "dev_idx=17", "ifconfig_local=10.8.0.6",
+			"ifconfig_netmask=255.255.255.0", "redirect_gateway=1", "foreign_option_10=dhcp-option DNS 10.8.0.53",
+			"foreign_option_2=dhcp-option DNS 10.8.0.1", "foreign_option_3=dhcp-option DOMAIN example.com", "remote_1=" + remote} {
+			send(">UPDOWN:ENV," + kv)
+		}
+		send(">UPDOWN:ENV,END")
+	}
+	upEnv("203.0.113.10")
 	send(">STATE:1700000001,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
 	send(">BYTECOUNT:1500,700")
 	for {
@@ -107,11 +120,15 @@ func fakeOpenVPN(scenario string) int {
 		switch line {
 		case "signal SIGUSR1":
 			send("SUCCESS: signal SIGUSR1 thrown")
+			send(">UPDOWN:DOWN")
+			send(">UPDOWN:ENV,dev=WG Client OpenVPN")
+			send(">UPDOWN:ENV,END")
 			send(">STATE:1700000002,RECONNECTING,SIGUSR1,,,,,")
 			send(">HOLD:Waiting for hold release:0")
 		case "hold release":
 			send("SUCCESS: hold release succeeded")
-			send(">STATE:1700000003,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
+			upEnv("203.0.113.11")
+			send(">STATE:1700000003,CONNECTED,SUCCESS,10.8.0.6,203.0.113.11,443,,")
 			send(">BYTECOUNT:2500,900")
 		case "signal SIGTERM":
 			send("SUCCESS: signal SIGTERM thrown")
@@ -146,7 +163,45 @@ func newRequest(t *testing.T, text string, secret store.Secret) *tunnel.Request 
 	return &tunnel.Request{ProfileID: "p1", Name: "test", Parsed: p, Secret: secret, Logf: t.Logf}
 }
 
+// recorder is a Platform that remembers its calls.
+type recorder struct {
+	mu     sync.Mutex
+	ups    []UpInfo
+	closed int
+	fail   bool
+	lines  []string
+}
+
+func (r *recorder) Lines() []string { return r.lines }
+
+func (r *recorder) Up(c *Conn, info UpInfo) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ups = append(r.ups, info)
+	if r.fail {
+		return errors.New("firewall broke")
+	}
+	return nil
+}
+
+func (r *recorder) Close() {
+	r.mu.Lock()
+	r.closed++
+	r.mu.Unlock()
+}
+
+func (r *recorder) state() ([]UpInfo, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]UpInfo(nil), r.ups...), r.closed
+}
+
 func fakeDriver(t *testing.T, scenario string) (*Driver, string) {
+	d, out, _ := fakeDriverRec(t, scenario)
+	return d, out
+}
+
+func fakeDriverRec(t *testing.T, scenario string) (*Driver, string, *recorder) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -154,17 +209,16 @@ func fakeDriver(t *testing.T, scenario string) (*Driver, string) {
 	}
 	work := filepath.Join(t.TempDir(), "work")
 	out := filepath.Join(t.TempDir(), "seen.ovpn")
+	rec := &recorder{lines: []string{"dev-node test-adapter"}}
 	d := &Driver{
-		Exe:     exe,
-		WorkDir: work,
-		Prepare: func(ctx context.Context, req *tunnel.Request) ([]string, error) {
-			return []string{"dev-node test-adapter"}, nil
-		},
+		Exe:      exe,
+		WorkDir:  work,
+		Platform: func(ctx context.Context, req *tunnel.Request) (Platform, error) { return rec, nil },
 		Configure: func(cmd *exec.Cmd) {
 			cmd.Env = append(os.Environ(), "WGC_FAKE_OPENVPN="+scenario, "WGC_FAKE_OUT="+out)
 		},
 	}
-	return d, out
+	return d, out, rec
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -179,7 +233,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
-	d, out := fakeDriver(t, "ok")
+	d, out, rec := fakeDriverRec(t, "ok")
 	req := newRequest(t, sampleProfile, store.Secret{Username: `re"za`, Password: `p\a"ss word`})
 	conn, err := d.Connect(context.Background(), req)
 	if err != nil {
@@ -193,6 +247,21 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 	}
 	if got := c.TunnelAddr().String(); got != "10.8.0.6" {
 		t.Fatalf("tunnel addr = %s", got)
+	}
+	ups, closed := rec.state()
+	if len(ups) != 1 || closed != 0 {
+		t.Fatalf("platform calls: ups %d closed %d", len(ups), closed)
+	}
+	want := UpInfo{
+		Dev: "WG Client OpenVPN", DevIndex: 17, LocalIP: netip.MustParseAddr("10.8.0.6"), RedirectGateway: true,
+		DNS:    []netip.Addr{netip.MustParseAddr("10.8.0.1"), netip.MustParseAddr("10.8.0.53")},
+		Remote: netip.MustParseAddrPort("203.0.113.10:1194"),
+	}
+	if !reflect.DeepEqual(ups[0], want) {
+		t.Fatalf("up info\n%+v\nwant\n%+v", ups[0], want)
+	}
+	if !reflect.DeepEqual(c.Info(), want) {
+		t.Fatalf("Info() = %+v", c.Info())
 	}
 
 	// The config was written with our additions and removed once read.
@@ -223,6 +292,10 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "reconnected", func() bool { s := conn.Snapshot(); return s.Up && s.Rx == 2500 })
+	waitFor(t, "second up", func() bool { ups, _ := rec.state(); return len(ups) == 2 })
+	if ups, _ := rec.state(); ups[1].Remote != netip.MustParseAddrPort("203.0.113.11:443") {
+		t.Fatalf("remote after reconnect = %v", ups[1].Remote)
+	}
 
 	start := time.Now()
 	if err := conn.Close(); err != nil {
@@ -238,6 +311,54 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 	}
 	if err := conn.Err(); err != nil {
 		t.Fatalf("clean close reported %v", err)
+	}
+	if _, closed := rec.state(); closed != 1 {
+		t.Fatalf("platform closed %d times", closed)
+	}
+}
+
+func TestPlatformFailureStopsConnection(t *testing.T) {
+	d, _, rec := fakeDriverRec(t, "ok")
+	rec.fail = true
+	conn, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("connection did not end")
+	}
+	if err := conn.Err(); err == nil || !strings.Contains(err.Error(), "firewall broke") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, closed := rec.state(); closed != 1 {
+		t.Fatalf("platform closed %d times", closed)
+	}
+}
+
+func TestPlatformClosedWhenStartFails(t *testing.T) {
+	d, _, rec := fakeDriverRec(t, "badconfig")
+	if _, err := d.Connect(context.Background(), newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"})); err == nil {
+		t.Fatal("expected an error")
+	}
+	if _, closed := rec.state(); closed != 1 {
+		t.Fatalf("platform closed %d times", closed)
+	}
+}
+
+func TestNaturalOrderAndUpInfo(t *testing.T) {
+	u := parseUpInfo(map[string]string{
+		"dns_server_0_address_1": "1.1.1.1", "dns_server_0_address_2": "2606:4700:4700::1111",
+		"route_redirect_gateway_ipv4": "2", "route_redirect_gateway_ipv6": "1", "ifconfig_ipv6_local": "fd00::2",
+		"dev_idx": "x",
+	})
+	if !u.RedirectGateway || !u.RedirectIPv6 || u.DevIndex != 0 || len(u.DNS) != 2 || u.LocalIPv6.String() != "fd00::2" {
+		t.Fatalf("%+v", u)
+	}
+	if !naturalLess("foreign_option_2", "foreign_option_10") || naturalLess("b", "a") || !naturalLess("a", "ab") {
+		t.Fatal("natural order")
 	}
 }
 

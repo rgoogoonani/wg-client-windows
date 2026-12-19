@@ -36,6 +36,10 @@ type Options struct {
 	// PermitApps are executables always allowed to use any interface (for
 	// example openvpn.exe, which must reach the VPN server directly).
 	PermitApps []string
+	// PermitEndpoints are VPN server addresses always reachable, even
+	// when the traffic comes from a kernel driver (OpenVPN DCO) rather
+	// than a permitted program.
+	PermitEndpoints []netip.AddrPort
 	// BlockIPv6 blocks IPv6 outside the tunnel interfaces (used when the
 	// VPN only carries IPv4, so IPv6 cannot leak around it).
 	BlockIPv6 bool
@@ -59,6 +63,11 @@ func Enable(o Options) error {
 		}
 		for _, app := range o.PermitApps {
 			if err := permitApp(session, bo, 15, app); err != nil {
+				return wrapErr(err)
+			}
+		}
+		for _, ep := range o.PermitEndpoints {
+			if err := permitEndpoint(session, bo, 15, ep); err != nil {
 				return wrapErr(err)
 			}
 		}

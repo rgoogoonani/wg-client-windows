@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,16 +27,116 @@ import (
 
 // Driver starts OpenVPN connections.
 type Driver struct {
-	// Exe is the openvpn executable.
-	Exe string
+	// Exe is the openvpn executable; FindExe, when set, is asked instead
+	// on every connection (OpenVPN may be installed later).
+	Exe     string
+	FindExe func() (string, error)
 	// WorkDir holds the temporary config files (must be private).
 	WorkDir string
-	// Prepare runs before each connection and returns extra config lines
-	// (Windows: adapter selection, driver and DNS leak protection).
-	Prepare func(ctx context.Context, req *tunnel.Request) ([]string, error)
+	// Platform, when set, prepares each connection for the operating
+	// system (Windows: network adapters, firewall rules, DNS).
+	Platform func(ctx context.Context, req *tunnel.Request) (Platform, error)
 	// Configure adjusts the command before it starts (Windows: hide the
-	// console window, job object).
+	// console window).
 	Configure func(cmd *exec.Cmd)
+	// Started is called once the process runs (Windows: tie its lifetime
+	// to the service).
+	Started func(p *os.Process)
+}
+
+// Platform adapts one connection to the operating system.
+type Platform interface {
+	// Lines returns extra config lines.
+	Lines() []string
+	// Up is called each time the tunnel is established (again after a
+	// reconnect, possibly to another server).
+	Up(c *Conn, info UpInfo) error
+	// Close is called once, when the connection has ended.
+	Close()
+}
+
+// UpInfo describes an established tunnel, from OpenVPN's up event.
+type UpInfo struct {
+	// Dev is the network adapter name and DevIndex its interface index
+	// (0 when unknown).
+	Dev      string
+	DevIndex int
+	// LocalIP / LocalIPv6 are the addresses assigned to this computer.
+	LocalIP, LocalIPv6 netip.Addr
+	// RedirectGateway / RedirectIPv6 are set when all traffic of that
+	// family goes through the VPN.
+	RedirectGateway, RedirectIPv6 bool
+	// DNS lists the DNS servers pushed by the server.
+	DNS []netip.Addr
+	// Remote is the server address in use.
+	Remote netip.AddrPort
+}
+
+// parseUpInfo reads OpenVPN's up environment.
+func parseUpInfo(env map[string]string) UpInfo {
+	var u UpInfo
+	u.Dev = env["dev"]
+	u.DevIndex, _ = strconv.Atoi(env["dev_idx"])
+	u.LocalIP, _ = netip.ParseAddr(env["ifconfig_local"])
+	u.LocalIPv6, _ = netip.ParseAddr(env["ifconfig_ipv6_local"])
+	u.RedirectGateway = env["redirect_gateway"] == "1" || env["route_redirect_gateway_ipv4"] == "1" || env["route_redirect_gateway_ipv4"] == "2"
+	u.RedirectIPv6 = env["route_redirect_gateway_ipv6"] == "1" || env["route_redirect_gateway_ipv6"] == "2"
+	seen := map[netip.Addr]bool{}
+	add := func(v string) {
+		if a, err := netip.ParseAddr(strings.TrimSpace(v)); err == nil && !seen[a] {
+			seen[a] = true
+			u.DNS = append(u.DNS, a)
+		}
+	}
+	// Newer servers use --dns; older ones push "dhcp-option DNS". Keep
+	// the order OpenVPN numbered them in.
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return naturalLess(keys[i], keys[j]) })
+	for _, k := range keys {
+		v := env[k]
+		switch {
+		case strings.HasPrefix(k, "dns_server_") && strings.Contains(k, "_address_"):
+			add(v)
+		case strings.HasPrefix(k, "foreign_option_"):
+			f := strings.Fields(v)
+			if len(f) == 3 && f[0] == "dhcp-option" && (f[1] == "DNS" || f[1] == "DNS6") {
+				add(f[2])
+			}
+		}
+	}
+	return u
+}
+
+// naturalLess orders "x_2" before "x_10".
+func naturalLess(a, b string) bool {
+	for a != "" && b != "" {
+		da, db := digits(a), digits(b)
+		if da > 0 && db > 0 {
+			na, _ := strconv.Atoi(a[:da])
+			nb, _ := strconv.Atoi(b[:db])
+			if na != nb {
+				return na < nb
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return a[0] < b[0]
+		}
+		a, b = a[1:], b[1:]
+	}
+	return len(a) < len(b)
+}
+
+func digits(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
 }
 
 // Conn is a running OpenVPN process.
@@ -61,6 +162,11 @@ type Conn struct {
 	secret     secrets
 	cfgPath    string
 	removeCfg  sync.Once
+
+	platform Platform
+	collect  string // "UP" / "DOWN" while an up-down environment arrives
+	env      map[string]string
+	upInfo   UpInfo
 }
 
 type secrets struct{ user, pass, keyPass string }
@@ -87,8 +193,16 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 		return nil, err
 	}
 	ov := req.Parsed.OVPN
-	if _, err := os.Stat(d.Exe); err != nil {
-		return nil, tunnel.Fatalf(tunnel.CodeOpenVPNMissing, "OpenVPN is not installed (%s)", filepath.Base(d.Exe))
+	exe := d.Exe
+	if d.FindExe != nil {
+		found, err := d.FindExe()
+		if err != nil {
+			return nil, err
+		}
+		exe = found
+	}
+	if _, err := os.Stat(exe); err != nil {
+		return nil, tunnel.Fatalf(tunnel.CodeOpenVPNMissing, "OpenVPN is not installed (%s)", filepath.Base(exe))
 	}
 	sec := secrets{user: req.Secret.Username, pass: req.Secret.Password, keyPass: req.Secret.KeyPassword}
 	if sec.user == "" {
@@ -116,16 +230,25 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 		"management-client",
 		"management-query-passwords",
 		"management-hold",
+		"management-up-down",
 		"auth-retry none",
 		"verb 3",
 	}
-	if d.Prepare != nil {
-		extra, err := d.Prepare(ctx, req)
+	var platform Platform
+	if d.Platform != nil {
+		p, err := d.Platform(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, extra...)
+		platform = p
+		lines = append(lines, p.Lines()...)
 	}
+	closePlatform := platform != nil
+	defer func() {
+		if closePlatform {
+			platform.Close()
+		}
+	}()
 	if err := os.MkdirAll(d.WorkDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -133,7 +256,7 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 	if err := os.WriteFile(cfgPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	c := &Conn{logf: logf, done: make(chan struct{}), secret: sec, cfgPath: cfgPath}
+	c := &Conn{logf: logf, done: make(chan struct{}), secret: sec, cfgPath: cfgPath, platform: platform}
 	cleanup := true
 	defer func() {
 		if cleanup {
@@ -141,7 +264,7 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 		}
 	}()
 
-	cmd := exec.Command(d.Exe, "--config", cfgPath)
+	cmd := exec.Command(exe, "--config", cfgPath)
 	cmd.Dir = d.WorkDir
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -155,6 +278,9 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 		return nil, tunnel.Fatalf(tunnel.CodeOpenVPNMissing, "starting OpenVPN failed: %v", err)
 	}
 	c.cmd = cmd
+	if d.Started != nil {
+		d.Started(cmd.Process)
+	}
 	logDone := make(chan struct{})
 	go func() {
 		c.readLog(out)
@@ -199,6 +325,7 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 	// The config (with its keys) has been read; remove it from disk.
 	c.dropConfig()
 	cleanup = false
+	closePlatform = false
 	mgmtDone := make(chan struct{})
 	go func() {
 		c.readManagement()
@@ -218,6 +345,9 @@ func (d *Driver) Connect(ctx context.Context, req *tunnel.Request) (tunnel.Conn,
 		c.mu.Unlock()
 		if c.mgmt != nil {
 			c.mgmt.Close()
+		}
+		if c.platform != nil {
+			c.platform.Close()
 		}
 		close(c.done)
 	}()
@@ -314,6 +444,8 @@ func (c *Conn) handle(line string) {
 			c.rx, c.tx = rx, tx
 			c.mu.Unlock()
 		}
+	case strings.HasPrefix(line, ">UPDOWN:"):
+		c.handleUpDown(strings.TrimPrefix(line, ">UPDOWN:"))
 	case strings.HasPrefix(line, ">STATE:"):
 		// >STATE:time,STATE,description,local_ip,remote_ip,...
 		f := strings.Split(strings.TrimPrefix(line, ">STATE:"), ",")
@@ -323,15 +455,29 @@ func (c *Conn) handle(line string) {
 			if len(f) >= 4 && f[3] != "" {
 				c.localIP = f[3]
 			}
+			connected := f[1] == "CONNECTED"
 			switch {
-			case f[1] == "CONNECTED":
+			case connected:
 				c.everUp = true
 				c.tlsFailed = false
+				if len(f) >= 6 {
+					if ip, err := netip.ParseAddr(f[4]); err == nil {
+						if port, err := strconv.ParseUint(f[5], 10, 16); err == nil {
+							c.upInfo.Remote = netip.AddrPortFrom(ip, uint16(port))
+						}
+					}
+				}
 			case f[1] == "EXITING" && len(f) >= 3 && f[2] == "auth-failure":
 				c.authFailed = true
 			}
+			info, apply := c.upInfo, connected && c.platform != nil
 			c.mu.Unlock()
 			c.logf("openvpn state: %s", f[1])
+			if apply {
+				if err := c.platform.Up(c, info); err != nil {
+					c.fail(tunnel.Errorf(tunnel.CodeTunnelFailed, "setting up the network failed: %v", err))
+				}
+			}
 		}
 	case strings.HasPrefix(line, ">PASSWORD:"):
 		msg := strings.TrimPrefix(line, ">PASSWORD:")
@@ -355,6 +501,38 @@ func (c *Conn) handle(line string) {
 	case strings.HasPrefix(line, ">FATAL:"):
 		c.fail(tunnel.Fatalf(tunnel.CodeTunnelFailed, "OpenVPN: %s", strings.TrimPrefix(line, ">FATAL:")))
 	}
+}
+
+// handleUpDown collects OpenVPN's up / down environment (sent right before
+// the CONNECTED state).
+func (c *Conn) handleUpDown(msg string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case msg == "UP" || msg == "DOWN":
+		c.collect, c.env = msg, map[string]string{}
+	case msg == "ENV,END":
+		if c.collect == "UP" {
+			remote := c.upInfo.Remote
+			c.upInfo = parseUpInfo(c.env)
+			c.upInfo.Remote = remote
+			if c.upInfo.LocalIP.IsValid() {
+				c.localIP = c.upInfo.LocalIP.String()
+			}
+		}
+		c.collect, c.env = "", nil
+	case strings.HasPrefix(msg, "ENV,") && c.env != nil:
+		if k, v, ok := strings.Cut(strings.TrimPrefix(msg, "ENV,"), "="); ok {
+			c.env[k] = v
+		}
+	}
+}
+
+// Info returns what is known about the established tunnel.
+func (c *Conn) Info() UpInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.upInfo
 }
 
 // Snapshot implements tunnel.Conn.
