@@ -47,7 +47,24 @@ func e2e(t *testing.T) (*awgserver.Server, *config.Parsed) {
 
 func get(t *testing.T, url string, timeout time.Duration) (string, error) {
 	t.Helper()
+	return getAt(t, url, netip.Addr{}, timeout)
+}
+
+// getAt fetches url, connecting to ip when it is valid (the name is
+// still used for TLS).
+func getAt(t *testing.T, url string, ip netip.Addr, timeout time.Duration) (string, error) {
+	t.Helper()
 	tr := &http.Transport{DisableKeepAlives: true, Proxy: nil}
+	if ip.IsValid() {
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			_, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+	}
 	defer tr.CloseIdleConnections()
 	resp, err := (&http.Client{Transport: tr, Timeout: timeout}).Get(url)
 	if err != nil {
@@ -118,6 +135,12 @@ func TestE2ESplitTunnel(t *testing.T) {
 	old := selfPID
 	selfPID = 0
 	t.Cleanup(func() { selfPID = old })
+	// The test server's DNS only knows game.test and the capture adapter
+	// sends every query through the VPN, so look up the public host first.
+	pub, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip4", "api.github.com")
+	if err != nil || len(pub) == 0 {
+		t.Fatalf("resolving api.github.com: %v", err)
+	}
 	exe, _ := os.Executable()
 	self := strings.ToLower(filepath.Base(exe))
 	settings := store.DefaultSettings()
@@ -153,7 +176,7 @@ func TestE2ESplitTunnel(t *testing.T) {
 	if _, err := get(t, "http://10.99.0.1/", 5*time.Second); err == nil {
 		t.Fatal("unselected app reached the VPN-only server")
 	}
-	body, err = get(t, "https://api.github.com/zen", 20*time.Second)
+	body, err = getAt(t, "https://api.github.com/zen", pub[0], 20*time.Second)
 	if err != nil || body == "" {
 		t.Fatalf("direct internet for unselected apps: %q %v", body, err)
 	}
