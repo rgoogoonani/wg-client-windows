@@ -1,0 +1,49 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { en } from "./en";
+import { fa } from "./fa";
+import { digits, errorText, local, setLang, t } from "./index";
+
+afterEach(() => setLang("fa"));
+
+const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+describe("translations", () => {
+  it("has a Persian text for every key", () => {
+    for (const k of Object.keys(en) as (keyof typeof en)[]) {
+      expect(fa[k], k).toBeTruthy();
+    }
+  });
+
+  it("uses the same placeholders in both languages", () => {
+    for (const k of Object.keys(en) as (keyof typeof en)[]) {
+      expect(vars(fa[k]), k).toEqual(vars(en[k]));
+    }
+  });
+});
+
+describe("helpers", () => {
+  it("converts digits only in Persian", () => {
+    expect(digits("12.5 ms")).toBe("۱۲٫۵ ms");
+    setLang("en");
+    expect(digits("12.5 ms")).toBe("12.5 ms");
+  });
+
+  it("fills placeholders", () => {
+    setLang("en");
+    expect(t("settings.version", { v: "1.2.3" })).toContain("1.2.3");
+  });
+
+  it("falls back for unknown error codes", () => {
+    setLang("en");
+    expect(errorText(undefined, "boom")).toBe("boom");
+    expect(errorText("no-such-code", "boom")).toBe("boom");
+    expect(errorText("no-such-code")).toBe(en["err.unknown"]);
+  });
+
+  it("picks the localized data text", () => {
+    expect(local({ en: "Europe", fa: "اروپا" })).toBe("اروپا");
+    expect(local({ en: "Europe" })).toBe("Europe");
+    setLang("en");
+    expect(local({ en: "Europe", fa: "اروپا" })).toBe("Europe");
+  });
+});

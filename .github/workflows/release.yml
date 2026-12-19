@@ -1,0 +1,84 @@
+name: Release
+
+# Push a tag like windows-v1.0.0 (or run by hand) to build the setup and
+# publish it. The setup always goes to a release in this repository; with a
+# WG_CLIENT_TOKEN secret (contents: write on rgoogoonani/wg-client) it is also
+# published to the public wg-client repository.
+
+on:
+  push:
+    tags: ["windows-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, for example 1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Packaging tools
+        run: sudo apt-get update && sudo apt-get install -y nsis msitools osslsigncode unzip
+      - name: Version
+        id: v
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          v="${INPUT:-${GITHUB_REF_NAME#windows-v}}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build setup
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          go test -count=1 ./...
+          packaging/windows/build.sh
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          sum=$(cut -d' ' -f1 dist/*-setup.exe.sha256)
+          cat > notes.md <<EOF
+          WG Client for Windows $VERSION (64-bit Windows 10 or 11).
+
+          Download **WGClient-$VERSION-setup.exe**, run it and follow the steps.
+
+          SHA-256: \`$sum\`
+          EOF
+      - name: Publish here
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          gh release create "windows-v$VERSION" dist/*-setup.exe dist/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "WG Client for Windows $VERSION" --notes-file notes.md
+      - name: Publish to wg-client
+        env:
+          GH_TOKEN: ${{ secrets.WG_CLIENT_TOKEN }}
+          VERSION: ${{ steps.v.outputs.version }}
+        if: env.GH_TOKEN != ''
+        run: |
+          gh release create "windows-v$VERSION" dist/*-setup.exe dist/*.sha256 \
+            --repo rgoogoonani/wg-client \
+            --title "WG Client for Windows $VERSION" --notes-file notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wgclient-setup-${{ steps.v.outputs.version }}
+          path: dist/

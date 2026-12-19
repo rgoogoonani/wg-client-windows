@@ -215,7 +215,8 @@ async function loadAll() {
 
 // ---- events ----------------------------------------------------------------
 
-function onEvent(ev: ServiceEvent) {
+/** Applies one service event to the store (exported for tests). */
+export function onEvent(ev: ServiceEvent) {
   const d = ev.data;
   switch (ev.type) {
     case "service": {

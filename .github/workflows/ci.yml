@@ -28,7 +28,18 @@ jobs:
           go vet ./...
           GOOS=windows go vet ./...
       - name: Format
-        run: test -z "$(gofmt -l cmd internal)"
+        run: test -z "$(gofmt -l cmd internal tools)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend type check, tests and build
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx vitest run
+          npm run build
       - name: Unit and integration tests
         run: go test -race -count=1 ./...
       - name: Install OpenVPN
@@ -69,3 +80,62 @@ jobs:
         with:
           name: wgclient-windows-amd64
           path: dist/
+
+  installer:
+    name: Installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Packaging tools
+        run: sudo apt-get update && sudo apt-get install -y nsis msitools osslsigncode unzip
+      - name: Build setup
+        env:
+          VERSION: 0.0.${{ github.run_number }}
+        run: packaging/windows/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wgclient-setup
+          path: dist/
+
+  installer-smoke:
+    name: Install and uninstall on Windows
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wgclient-setup
+          path: dist
+      - name: Install, check, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-ChildItem dist\*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $dir = "$env:ProgramFiles\WG Client"
+          foreach ($f in "wgclient.exe", "wintun.dll", "openvpn\openvpn.exe", "openvpn\tapctl.exe", "uninstall.exe") {
+            if (-not (Test-Path "$dir\$f")) { throw "missing $f" }
+          }
+          # Piping makes PowerShell wait for the GUI-subsystem exe.
+          $version = & "$dir\wgclient.exe" /version | Out-String
+          if ($version -notmatch "WG Client 0\.0\.") { throw "unexpected version: $version" }
+          $svc = Get-Service WGClientService
+          for ($i = 0; $i -lt 30 -and $svc.Status -ne "Running"; $i++) { Start-Sleep 1; $svc.Refresh() }
+          if ($svc.Status -ne "Running") { throw "service is $($svc.Status)" }
+          $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", "WGClient\service", [System.IO.Pipes.PipeDirection]::InOut)
+          $pipe.Connect(15000)
+          $pipe.Dispose()
+          pnputil /enum-drivers | Select-String -Pattern "ovpn-dco|tap0901" -Context 0,0
+          Start-Process "$dir\uninstall.exe" -ArgumentList "/S _?=$dir" -Wait
+          if (Get-Service WGClientService -ErrorAction SilentlyContinue) { throw "service still installed" }
+          if (Test-Path "$dir\wgclient.exe") { throw "files left behind" }

@@ -9,6 +9,7 @@ const dicts: Record<Lang, Record<MessageKey, string>> = { fa, en };
 let current: Lang = "fa";
 export function setLang(l: Lang) {
   current = l;
+  if (typeof document === "undefined") return;
   document.documentElement.lang = l;
   document.documentElement.dir = l === "fa" ? "rtl" : "ltr";
 }
