@@ -49,18 +49,18 @@ func names(r Result) []string {
 func TestImportZipMixed(t *testing.T) {
 	inner := makeZip(t, map[string]string{"inner/nl.conf": awg("5.6.7.8:443")})
 	z := makeZip(t, map[string]string{
-		"Germany/wg0.conf":         awg("1.2.3.4:51820"),
-		"France/wg0.conf":          awg("2.3.4.5:51820"),
-		"سرور ایران.conf":          awg("3.4.5.6:51820"),
-		"office/office.ovpn":       "client\ndev tun\nremote 9.9.9.9 1194\nca ca.crt\nauth-user-pass\n",
-		"office/ca.crt":            ca,
-		"readme.md":                "# just docs",
-		"broken.conf":              "[Interface]\nPrivateKey = nope\n",
-		"__MACOSX/._wg0.conf":      "junk",
-		".hidden/x.conf":           awg("1.1.1.1:1"),
-		"nested.zip":               string(inner),
-		"keys.txt":                 "no keys here",
-		"photo.jpg":                "\xff\xd8\xff\xe0binary",
+		"Germany/wg0.conf":    awg("1.2.3.4:51820"),
+		"France/wg0.conf":     awg("2.3.4.5:51820"),
+		"سرور ایران.conf":     awg("3.4.5.6:51820"),
+		"office/office.ovpn":  "client\ndev tun\nremote 9.9.9.9 1194\nca ca.crt\nauth-user-pass\n",
+		"office/ca.crt":       ca,
+		"readme.md":           "# just docs",
+		"broken.conf":         "[Interface]\nPrivateKey = nope\n",
+		"__MACOSX/._wg0.conf": "junk",
+		".hidden/x.conf":      awg("1.1.1.1:1"),
+		"nested.zip":          string(inner),
+		"keys.txt":            "no keys here",
+		"photo.jpg":           "\xff\xd8\xff\xe0binary",
 	})
 	r := Import([]File{{Path: "my configs.zip", Data: z}})
 	got := strings.Join(names(r), "|")
@@ -131,9 +131,9 @@ func TestZipLimits(t *testing.T) {
 
 func TestSanitizeName(t *testing.T) {
 	cases := map[string]string{
-		"  my_server\t01 ": "my server 01",
-		"":                 "VPN",
-		"a\x00b":           "ab",
+		"  my_server\t01 ":       "my server 01",
+		"":                       "VPN",
+		"a\x00b":                 "ab",
 		strings.Repeat("x", 100): strings.Repeat("x", 64),
 	}
 	for in, want := range cases {

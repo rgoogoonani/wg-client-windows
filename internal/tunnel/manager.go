@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -505,7 +506,7 @@ func (m *Manager) MeasureLatency(ctx context.Context) (Status, error) {
 	conn, sess := m.conn, m.session
 	m.mu.Unlock()
 	if conn == nil || m.IPInfo == nil {
-		return m.Status(), errors.New("not connected")
+		return m.Status(), ErrNotConnected
 	}
 	ip, country, lat, err := m.IPInfo(ctx, conn)
 	if err != nil {
@@ -564,4 +565,27 @@ func DescribeError(err error) string {
 		return ""
 	}
 	return fmt.Sprintf("%s (%s)", err.Error(), ErrorCode(err))
+}
+
+// ErrNotConnected is returned when an operation needs an active connection.
+var ErrNotConnected = errors.New("not connected")
+
+// ActiveConn returns the live driver connection and its profile id, or nil
+// when nothing is connected.
+func (m *Manager) ActiveConn() (Conn, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.conn == nil {
+		return nil, ""
+	}
+	return m.conn, m.status.ProfileID
+}
+
+// DialContext dials through the active connection.
+func (m *Manager) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, _ := m.ActiveConn()
+	if c == nil {
+		return nil, ErrNotConnected
+	}
+	return c.DialContext(ctx, network, addr)
 }

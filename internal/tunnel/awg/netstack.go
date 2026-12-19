@@ -46,6 +46,9 @@ type NetTunnelOptions struct {
 	Logf func(string, ...any)
 	// Verbose enables amneziawg-go debug logging.
 	Verbose bool
+	// AfterUp is called with the bind once the device is up (e.g. to bind
+	// its socket to the physical interface on Windows).
+	AfterUp func(conn.Bind)
 }
 
 // NewNetTunnel resolves endpoints and starts a user space tunnel.
@@ -82,6 +85,9 @@ func NewNetTunnel(ctx context.Context, cfg *config.WGConfig, opts NetTunnelOptio
 	if err := dev.Up(); err != nil {
 		dev.Close()
 		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "starting tunnel: %v", err)
+	}
+	if opts.AfterUp != nil {
+		opts.AfterUp(bind)
 	}
 	t := &NetTunnel{cfg: cfg, dev: dev, tnet: tnet, bind: bind, logf: opts.Logf, resolved: resolved, done: make(chan struct{})}
 	go func() {

@@ -49,6 +49,10 @@ type Profile struct {
 	NeedsCredentials bool `json:"needsCredentials,omitempty"`
 	// FullTunnel is true when the profile routes all traffic.
 	FullTunnel bool `json:"fullTunnel"`
+	// SubscriptionID links profiles that came from a subscription link.
+	SubscriptionID string `json:"subscriptionId,omitempty"`
+	// Group is an optional folder name used to organise profiles.
+	Group string `json:"group,omitempty"`
 }
 
 // Secret is the sensitive part of a profile.
@@ -246,6 +250,11 @@ func secretFromParsed(parsed *config.Parsed) Secret {
 
 // Add stores a new profile and returns it. The name is made unique.
 func (s *Store) Add(name string, parsed *config.Parsed) (Profile, error) {
+	return s.AddWith(name, parsed, nil)
+}
+
+// AddWith is Add with a hook to set extra metadata before saving.
+func (s *Store) AddWith(name string, parsed *config.Parsed, extra func(*Profile)) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	maxOrder := 0
@@ -264,6 +273,9 @@ func (s *Store) Add(name string, parsed *config.Parsed) (Profile, error) {
 	sec := secretFromParsed(parsed)
 	if parsed.OVPN != nil {
 		p.NeedsCredentials = parsed.OVPN.NeedsCredentials
+	}
+	if extra != nil {
+		extra(p)
 	}
 	if err := s.writeSecret(p.ID, sec); err != nil {
 		return Profile{}, err
