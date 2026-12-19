@@ -113,6 +113,11 @@ func TestE2EFullTunnel(t *testing.T) {
 
 func TestE2ESplitTunnel(t *testing.T) {
 	_, parsed := e2e(t)
+	// The engine runs inside this test program, which is also the program
+	// being routed; the service would send its own traffic directly.
+	old := selfPID
+	selfPID = 0
+	t.Cleanup(func() { selfPID = old })
 	exe, _ := os.Executable()
 	self := strings.ToLower(filepath.Base(exe))
 	settings := store.DefaultSettings()

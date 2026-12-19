@@ -50,10 +50,16 @@ type SplitTunnel struct {
 	closed    bool
 }
 
+// selfPID is the program that runs the engine (the service). Its own
+// connections never go through the capture adapter's VPN route, which
+// would loop. End-to-end tests run the engine inside the test program
+// they route, so they clear it.
+var selfPID = uint32(os.Getpid())
+
 // RulesFor converts settings into split rules.
 func RulesFor(req *tunnel.Request) *split.Rules {
 	s := req.Settings.Split
-	r := &split.Rules{Mode: s.Mode, Apps: s.Apps, IranDomains: s.BypassIranDomains, SelfPID: uint32(os.Getpid())}
+	r := &split.Rules{Mode: s.Mode, Apps: s.Apps, IranDomains: s.BypassIranDomains, SelfPID: selfPID}
 	if s.BypassIranIPs {
 		r.Iran = split.Iran()
 	}
