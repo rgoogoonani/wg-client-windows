@@ -133,7 +133,9 @@ func fakeOpenVPN(scenario string) int {
 		case "signal SIGTERM":
 			send("SUCCESS: signal SIGTERM thrown")
 			if scenario == "stubborn" {
-				select {} // ignore the request; the driver must kill us
+				for { // ignore the request; the driver must kill us
+					time.Sleep(time.Hour)
+				}
 			}
 			return 0
 		default:

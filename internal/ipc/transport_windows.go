@@ -4,7 +4,11 @@ package ipc
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
 	"net"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Microsoft/go-winio"
@@ -14,6 +18,18 @@ import (
 // interactive and authenticated users connect, so the unelevated UI can
 // talk to the service.
 const PipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)(A;;GRGW;;;AU)"
+
+// LocalAddress is the address of a development or test service whose data
+// lives in dir: a named pipe derived from the folder (Windows has no
+// sockets in folders that go-winio can serve).
+func LocalAddress(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	h := fnv.New64a()
+	h.Write([]byte(strings.ToLower(dir)))
+	return fmt.Sprintf(`\\.\pipe\WGClient\dev-%016x`, h.Sum64())
+}
 
 // Listen opens the service pipe.
 func Listen(name string) (net.Listener, error) {

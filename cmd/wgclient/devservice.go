@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"runtime"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/ipc"
 	"github.com/rgoogoonani/wg-client-windows/internal/service"
@@ -16,7 +14,7 @@ import (
 
 // DevSocket is where the development service listens on non-Windows
 // systems (the UI's browser dev server proxies to it).
-func DevSocket(dir string) string { return filepath.Join(dir, "wgclient.sock") }
+func DevSocket(dir string) string { return ipc.LocalAddress(dir) }
 
 // runDevService runs the service core in the foreground with the user
 // space driver and no encryption of stored secrets. It is meant for UI
@@ -32,9 +30,6 @@ func runDevService(dir string) error {
 	core.Start()
 	defer core.Stop()
 	addr := DevSocket(dir)
-	if runtime.GOOS == "windows" {
-		addr = `\\.\pipe\WGClient\dev`
-	}
 	ln, err := ipc.Listen(addr)
 	if err != nil {
 		return err

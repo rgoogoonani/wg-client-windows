@@ -186,7 +186,7 @@ func (p DirectProber) Ping(ctx context.Context, ip netip.Addr, timeout time.Dura
 
 // Connect measures a TCP handshake.
 func (p DirectProber) Connect(ctx context.Context, ap netip.AddrPort, timeout time.Duration) (time.Duration, error) {
-	d := net.Dialer{Timeout: timeout, Control: p.Control}
+	d := net.Dialer{Timeout: timeout, Control: chainControl(p.Control, fastRefuse)}
 	if p.LocalAddr.IsValid() && p.LocalAddr.Is4() == ap.Addr().Is4() {
 		d.LocalAddr = &net.TCPAddr{IP: p.LocalAddr.AsSlice()}
 	}
@@ -194,8 +194,9 @@ func (p DirectProber) Connect(ctx context.Context, ap netip.AddrPort, timeout ti
 	c, err := d.DialContext(ctx, "tcp", ap.String())
 	if err != nil {
 		el := time.Since(start)
-		// Windows retries a refused connect twice, 500 ms apart; such a
-		// slow refusal says nothing about the round trip.
+		// Windows retries a refused connect twice, 500 ms apart, unless
+		// fastRefuse took effect; such a slow refusal says nothing about
+		// the round trip.
 		if IsRefused(err) && el > refusedRetryDelay {
 			return 0, err
 		}
@@ -204,6 +205,29 @@ func (p DirectProber) Connect(ctx context.Context, ap netip.AddrPort, timeout ti
 	rtt := time.Since(start)
 	c.Close()
 	return rtt, nil
+}
+
+func chainControl(fs ...func(network, address string, c syscall.RawConn) error) func(network, address string, c syscall.RawConn) error {
+	var use []func(network, address string, c syscall.RawConn) error
+	for _, f := range fs {
+		if f != nil {
+			use = append(use, f)
+		}
+	}
+	switch len(use) {
+	case 0:
+		return nil
+	case 1:
+		return use[0]
+	}
+	return func(network, address string, c syscall.RawConn) error {
+		for _, f := range use {
+			if err := f(network, address, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // UDPEcho sends one datagram and waits for a reply.

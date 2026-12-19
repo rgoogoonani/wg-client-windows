@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +49,7 @@ func newHarnessWith(t *testing.T, dir string, opts Options) *harness {
 		t.Fatal(err)
 	}
 	core.Start()
-	sock := filepath.Join(dir, "svc.sock")
+	sock := ipc.LocalAddress(dir)
 	ln, err := ipc.Listen(sock)
 	if err != nil {
 		t.Fatal(err)

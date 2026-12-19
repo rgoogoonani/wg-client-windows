@@ -147,7 +147,7 @@ func main() {
 		seedUsage(core.Stats, servers, ids)
 	}
 
-	addr := filepath.Join(*dir, "wgclient.sock")
+	addr := ipc.LocalAddress(*dir)
 	ln, err := ipc.Listen(addr)
 	if err != nil {
 		log.Fatal(err)

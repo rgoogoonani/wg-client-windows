@@ -6,7 +6,12 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 )
+
+// LocalAddress is the address of a development or test service whose data
+// lives in dir: a unix socket inside it.
+func LocalAddress(dir string) string { return filepath.Join(dir, "wgclient.sock") }
 
 // Listen opens a unix socket (development and tests on non-Windows).
 func Listen(name string) (net.Listener, error) {
