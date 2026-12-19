@@ -5,6 +5,8 @@
 package awgserver
 
 import (
+	"golang.org/x/net/dns/dnsmessage"
+
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -111,6 +113,30 @@ func Start(listenIP string, obf Obfuscation, allowedIPs string) (*Server, error)
 	hs := &http.Server{Handler: mux}
 	go hs.Serve(ln)
 
+	// UDP echo beacon (like Amazon GameLift ping beacons).
+	echo, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(serverIP, EchoPort))
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := echo.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			echo.WriteTo(buf[:n], from)
+		}
+	}()
+	// Minimal DNS server answering DNSNames.
+	dnsConn, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(serverIP, 53))
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	go serveDNS(dnsConn)
+
 	var cfg strings.Builder
 	fmt.Fprintf(&cfg, "[Interface]\nPrivateKey = %s\nAddress = %s/32\nDNS = %s\nMTU = 1280\n", b64(cPriv), clientIP, serverIP)
 	writeObf(&cfg, obf, true)
@@ -149,6 +175,48 @@ func writeObf(b *strings.Builder, o Obfuscation, quick bool) {
 	for i, h := range []string{o.H1, o.H2, o.H3, o.H4} {
 		if h != "" {
 			kv(fmt.Sprintf("h%d", i+1), h)
+		}
+	}
+}
+
+// EchoPort is the UDP echo beacon port inside the tunnel.
+const EchoPort = 7770
+
+// DNSNames are answered by the DNS server inside the tunnel.
+var DNSNames = map[string]netip.Addr{"game.test.": netip.MustParseAddr("10.99.0.1")}
+
+func serveDNS(c net.PacketConn) {
+	buf := make([]byte, 1500)
+	for {
+		n, from, err := c.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		var p dnsmessage.Parser
+		h, err := p.Start(buf[:n])
+		if err != nil {
+			continue
+		}
+		q, err := p.Question()
+		if err != nil {
+			continue
+		}
+		b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, Authoritative: true, RecursionAvailable: true})
+		b.EnableCompression()
+		_ = b.StartQuestions()
+		_ = b.Question(q)
+		addr, ok := DNSNames[strings.ToLower(q.Name.String())]
+		if !ok {
+			b = dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RCode: dnsmessage.RCodeNameError})
+			_ = b.StartQuestions()
+			_ = b.Question(q)
+		} else if q.Type == dnsmessage.TypeA {
+			_ = b.StartAnswers()
+			_ = b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.AResource{A: addr.As4()})
+		}
+		out, err := b.Finish()
+		if err == nil {
+			c.WriteTo(out, from)
 		}
 	}
 }

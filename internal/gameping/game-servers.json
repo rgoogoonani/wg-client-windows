@@ -1,0 +1,3456 @@
+{
+ "version": 1,
+ "updated": "2026-12-19",
+ "games": [
+  {
+   "id": "pubg-mobile",
+   "name": {
+    "en": "PUBG Mobile",
+    "fa": "پابجی موبایل"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "pubg-mobile",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "cos.me-saudi-arabia.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "cos.eu-frankfurt.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "cos.ap-singapore.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "cos.ap-hongkong.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "krjp",
+     "name": {
+      "en": "Korea & Japan",
+      "fa": "کره و ژاپن"
+     },
+     "targets": [
+      {
+       "host": "cos.ap-seoul.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "cos.ap-tokyo.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "cos.na-ashburn.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "cos.na-siliconvalley.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "cos.sa-saopaulo.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.tencent.ig",
+     "com.pubg.krmobile",
+     "com.vng.pubgmobile",
+     "com.rekoo.pubgm",
+     "com.pubg.imobile"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "cod-mobile",
+   "name": {
+    "en": "Call of Duty: Mobile",
+    "fa": "کالاف دیوتی موبایل"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "cod-mobile",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "cos.me-saudi-arabia.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "cos.eu-frankfurt.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "cos.ap-singapore.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.us-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "cos.na-ashburn.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.activision.callofduty.shooter",
+     "com.garena.game.codm",
+     "com.vng.codmvn"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "free-fire",
+   "name": {
+    "en": "Free Fire",
+    "fa": "فری فایر"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "free-fire",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "southeast-asia",
+     "name": {
+      "en": "Southeast Asia",
+      "fa": "جنوب شرق آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "cos.ap-singapore.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-asia",
+     "name": {
+      "en": "South Asia",
+      "fa": "جنوب آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "brazil",
+     "name": {
+      "en": "Brazil",
+      "fa": "برزیل"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.dts.freefireth",
+     "com.dts.freefiremax"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "mobile-legends",
+   "name": {
+    "en": "Mobile Legends: Bang Bang",
+    "fa": "موبایل لجندز"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "mobile-legends",
+   "regions": [
+    {
+     "id": "southeast-asia",
+     "name": {
+      "en": "Southeast Asia",
+      "fa": "جنوب شرق آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-southeast-3.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-3.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "cos.ap-singapore.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "cos.ap-jakarta.myqcloud.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.mobile.legends"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "clash-royale",
+   "name": {
+    "en": "Clash Royale",
+    "fa": "کلش رویال"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "clash-royale",
+   "regions": [
+    {
+     "id": "global",
+     "name": {
+      "en": "Global",
+      "fa": "جهانی"
+     },
+     "targets": [
+      {
+       "host": "game.clashroyaleapp.com",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        9339
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.supercell.clashroyale"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "clash-of-clans",
+   "name": {
+    "en": "Clash of Clans",
+    "fa": "کلش آف کلنز"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "clash-of-clans",
+   "regions": [
+    {
+     "id": "global",
+     "name": {
+      "en": "Global",
+      "fa": "جهانی"
+     },
+     "targets": [
+      {
+       "host": "game.clashofclans.com",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        9339
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.supercell.clashofclans"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "brawl-stars",
+   "name": {
+    "en": "Brawl Stars",
+    "fa": "براول استارز"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "brawl-stars",
+   "regions": [
+    {
+     "id": "global",
+     "name": {
+      "en": "Global",
+      "fa": "جهانی"
+     },
+     "targets": [
+      {
+       "host": "game.brawlstarsgame.com",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        9339
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.supercell.brawlstars"
+    ],
+    "windows": [
+     "AndroidEmulatorEn.exe",
+     "AndroidEmulatorEx.exe",
+     "AndroidEmulator.exe",
+     "aow_exe.exe",
+     "HD-Player.exe",
+     "dnplayer.exe",
+     "Ld9BoxHeadless.exe",
+     "LdVBoxHeadless.exe",
+     "MEmu.exe",
+     "MEmuHeadless.exe",
+     "NoxVMHandle.exe",
+     "Nox.exe"
+    ]
+   }
+  },
+  {
+   "id": "fortnite",
+   "name": {
+    "en": "Fortnite",
+    "fa": "فورتنایت"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "fortnite",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "ping-bah.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-mum.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "ping-de.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-gb.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-fr.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "na-east",
+     "name": {
+      "en": "NA East",
+      "fa": "شرق آمریکا"
+     },
+     "targets": [
+      {
+       "host": "ping-va.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-oh.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "na-central",
+     "name": {
+      "en": "NA Central",
+      "fa": "مرکز آمریکا"
+     },
+     "targets": [
+      {
+       "host": "ping-ia.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-tx.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-mx.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "na-west",
+     "name": {
+      "en": "NA West",
+      "fa": "غرب آمریکا"
+     },
+     "targets": [
+      {
+       "host": "ping-or.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "ping-ncal.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "brazil",
+     "name": {
+      "en": "Brazil",
+      "fa": "برزیل"
+     },
+     "targets": [
+      {
+       "host": "ping-sao.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "ping-tok.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "ping-syd.ds.on.epicgames.com",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.epicgames.fortnite"
+    ],
+    "windows": [
+     "FortniteClient-Win64-Shipping.exe"
+    ]
+   }
+  },
+  {
+   "id": "hearthstone",
+   "name": {
+    "en": "Hearthstone",
+    "fa": "هارتستون"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "hearthstone",
+   "regions": [
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "185.60.112.157",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      },
+      {
+       "host": "185.60.112.158",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "Americas",
+      "fa": "آمریکا"
+     },
+     "targets": [
+      {
+       "host": "24.105.30.129",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Korea & Taiwan",
+      "fa": "کره و تایوان"
+     },
+     "targets": [
+      {
+       "host": "110.45.208.1",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.blizzard.wtcg.hearthstone"
+    ],
+    "windows": [
+     "Hearthstone.exe"
+    ]
+   }
+  },
+  {
+   "id": "diablo-immortal",
+   "name": {
+    "en": "Diablo Immortal",
+    "fa": "دیابلو ایمورتال"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "diablo-immortal",
+   "regions": [
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "3.70.139.159",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "108.128.241.193",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "3.38.60.223",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "44.231.167.14",
+       "icmp": true,
+       "note": "official"
+      },
+      {
+       "host": "3.136.139.4",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "54.232.63.226",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "54.153.186.82",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.blizzard.diablo.immortal"
+    ],
+    "windows": [
+     "DiabloImmortal.exe"
+    ]
+   }
+  },
+  {
+   "id": "valorant",
+   "name": {
+    "en": "VALORANT",
+    "fa": "ولورانت"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "valorant",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "eu-frankfurt",
+     "name": {
+      "en": "Frankfurt",
+      "fa": "فرانکفورت"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "eu-stockholm",
+     "name": {
+      "en": "Stockholm",
+      "fa": "استکهلم"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-north-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-north-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "eu-paris",
+     "name": {
+      "en": "Paris",
+      "fa": "پاریس"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-west-3.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-3.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "eu-london",
+     "name": {
+      "en": "London",
+      "fa": "لندن"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "eu-spain",
+     "name": {
+      "en": "Spain",
+      "fa": "اسپانیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-south-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-south-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "ap-mumbai",
+     "name": {
+      "en": "Mumbai",
+      "fa": "بمبئی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "ap-singapore",
+     "name": {
+      "en": "Singapore",
+      "fa": "سنگاپور"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "ap-hongkong",
+     "name": {
+      "en": "Hong Kong",
+      "fa": "هنگ‌کنگ"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "ap-tokyo",
+     "name": {
+      "en": "Tokyo",
+      "fa": "توکیو"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "ap-seoul",
+     "name": {
+      "en": "Seoul",
+      "fa": "سئول"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-northeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "ap-sydney",
+     "name": {
+      "en": "Sydney",
+      "fa": "سیدنی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-virginia",
+     "name": {
+      "en": "Virginia",
+      "fa": "ویرجینیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-chicago",
+     "name": {
+      "en": "Chicago",
+      "fa": "شیکاگو"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping-chi.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-dallas",
+     "name": {
+      "en": "Dallas",
+      "fa": "دالاس"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping-dfw.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-oregon",
+     "name": {
+      "en": "Oregon",
+      "fa": "اورگان"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-california",
+     "name": {
+      "en": "California",
+      "fa": "کالیفرنیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-west-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "brazil",
+     "name": {
+      "en": "Brazil",
+      "fa": "برزیل"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "VALORANT-Win64-Shipping.exe"
+    ]
+   }
+  },
+  {
+   "id": "league-of-legends",
+   "name": {
+    "en": "League of Legends",
+    "fa": "لیگ آف لجندز"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "league-of-legends",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "ME1 (Middle East)",
+      "fa": "ME1 (خاورمیانه)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "EUW / EUNE",
+      "fa": "EUW / EUNE (اروپا)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "NA",
+      "fa": "NA (آمریکای شمالی)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping-chi.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "brazil",
+     "name": {
+      "en": "BR",
+      "fa": "BR (برزیل)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "korea",
+     "name": {
+      "en": "KR",
+      "fa": "KR (کره)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-northeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "krjp",
+     "name": {
+      "en": "JP",
+      "fa": "JP (ژاپن)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "southeast-asia",
+     "name": {
+      "en": "SEA",
+      "fa": "SEA (جنوب شرق آسیا)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "OCE",
+      "fa": "OCE (اقیانوسیه)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "League of Legends.exe"
+    ]
+   }
+  },
+  {
+   "id": "cs2",
+   "name": {
+    "en": "Counter-Strike 2",
+    "fa": "کانتر استرایک ۲"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "cs2",
+   "regions": [],
+   "processes": {
+    "windows": [
+     "cs2.exe"
+    ]
+   },
+   "dynamic": {
+    "type": "valve-sdr",
+    "appid": 730
+   }
+  },
+  {
+   "id": "dota2",
+   "name": {
+    "en": "Dota 2",
+    "fa": "دوتا ۲"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "dota2",
+   "regions": [],
+   "processes": {
+    "windows": [
+     "dota2.exe"
+    ]
+   },
+   "dynamic": {
+    "type": "valve-sdr",
+    "appid": 570
+   }
+  },
+  {
+   "id": "apex-legends",
+   "name": {
+    "en": "Apex Legends",
+    "fa": "اپکس لجندز"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "apex-legends",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.us-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping-dfw.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "r5apex.exe",
+     "r5apex_dx12.exe"
+    ]
+   }
+  },
+  {
+   "id": "pubg-battlegrounds",
+   "name": {
+    "en": "PUBG: Battlegrounds",
+    "fa": "پابجی (کامپیوتر)"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "pubg-battlegrounds",
+   "regions": [
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia (KR/JP)",
+      "fa": "آسیا (کره و ژاپن)"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-northeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "southeast-asia",
+     "name": {
+      "en": "Southeast Asia",
+      "fa": "جنوب شرق آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "TslGame.exe"
+    ]
+   }
+  },
+  {
+   "id": "overwatch-2",
+   "name": {
+    "en": "Overwatch 2",
+    "fa": "اورواچ ۲"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "overwatch-2",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "185.60.114.159",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      },
+      {
+       "host": "185.60.112.157",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "na-west",
+     "name": {
+      "en": "NA West",
+      "fa": "غرب آمریکا"
+     },
+     "targets": [
+      {
+       "host": "24.105.30.129",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "na-central",
+     "name": {
+      "en": "NA Central",
+      "fa": "مرکز آمریکا"
+     },
+     "targets": [
+      {
+       "host": "24.105.62.129",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "brazil",
+     "name": {
+      "en": "Brazil",
+      "fa": "برزیل"
+     },
+     "targets": [
+      {
+       "host": "54.207.107.12",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "korea",
+     "name": {
+      "en": "Korea",
+      "fa": "کره"
+     },
+     "targets": [
+      {
+       "host": "211.234.110.1",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "taiwan",
+     "name": {
+      "en": "Taiwan",
+      "fa": "تایوان"
+     },
+     "targets": [
+      {
+       "host": "5.42.160.129",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "Overwatch.exe"
+    ]
+   }
+  },
+  {
+   "id": "world-of-warcraft",
+   "name": {
+    "en": "World of Warcraft",
+    "fa": "ورلد آف وارکرفت"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "world-of-warcraft",
+   "regions": [
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "185.60.112.157",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724,
+        1119
+       ]
+      },
+      {
+       "host": "185.60.112.158",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724,
+        1119
+       ]
+      },
+      {
+       "host": "185.60.114.159",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724,
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "na-west",
+     "name": {
+      "en": "NA West",
+      "fa": "غرب آمریکا"
+     },
+     "targets": [
+      {
+       "host": "137.221.105.2",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724,
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "na-central",
+     "name": {
+      "en": "NA Central",
+      "fa": "مرکز آمریکا"
+     },
+     "targets": [
+      {
+       "host": "24.105.62.129",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724,
+        1119
+       ]
+      }
+     ]
+    },
+    {
+     "id": "korea",
+     "name": {
+      "en": "Korea",
+      "fa": "کره"
+     },
+     "targets": [
+      {
+       "host": "211.115.104.1",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724
+       ]
+      }
+     ]
+    },
+    {
+     "id": "taiwan",
+     "name": {
+      "en": "Taiwan",
+      "fa": "تایوان"
+     },
+     "targets": [
+      {
+       "host": "5.42.162.1",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724
+       ]
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "103.4.115.248",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        3724
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "Wow.exe",
+     "WowClassic.exe"
+    ]
+   }
+  },
+  {
+   "id": "diablo-iv",
+   "name": {
+    "en": "Diablo IV",
+    "fa": "دیابلو ۴"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "diablo-iv",
+   "regions": [
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "35.240.124.178",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "34.64.174.8",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "na-central",
+     "name": {
+      "en": "NA Central",
+      "fa": "مرکز آمریکا"
+     },
+     "targets": [
+      {
+       "host": "34.170.230.40",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "na-west",
+     "name": {
+      "en": "NA West",
+      "fa": "غرب آمریکا"
+     },
+     "targets": [
+      {
+       "host": "34.105.4.61",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "35.199.127.159",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "34.116.85.89",
+       "icmp": true,
+       "note": "official"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "Diablo IV.exe"
+    ]
+   }
+  },
+  {
+   "id": "rocket-league",
+   "name": {
+    "en": "Rocket League",
+    "fa": "راکت لیگ"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "rocket-league",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-east",
+     "name": {
+      "en": "NA East",
+      "fa": "شرق آمریکا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "na-west",
+     "name": {
+      "en": "NA West",
+      "fa": "غرب آمریکا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "RocketLeague.exe"
+    ]
+   }
+  },
+  {
+   "id": "call-of-duty",
+   "name": {
+    "en": "Call of Duty / Warzone",
+    "fa": "کالاف دیوتی / وارزون"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "call-of-duty",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.me-south-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-south-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.me-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.us-west-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping-dfw.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "cod.exe",
+     "cod24-cod.exe",
+     "cod25-cod.exe"
+    ]
+   }
+  },
+  {
+   "id": "rainbow-six-siege",
+   "name": {
+    "en": "Rainbow Six Siege",
+    "fa": "رینبو سیکس سیج"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "rainbow-six-siege",
+   "regions": [
+    {
+     "id": "middle-east",
+     "name": {
+      "en": "Middle East",
+      "fa": "خاورمیانه"
+     },
+     "targets": [
+      {
+       "host": "ec2.me-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.eu-west-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-west-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.eu-central-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.eu-central-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.ap-northeast-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-northeast-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.us-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      },
+      {
+       "host": "gamelift-ping.us-west-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.us-west-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "south-america",
+     "name": {
+      "en": "South America",
+      "fa": "آمریکای جنوبی"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.sa-east-1.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.sa-east-1.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    },
+    {
+     "id": "oceania",
+     "name": {
+      "en": "Oceania",
+      "fa": "اقیانوسیه"
+     },
+     "targets": [
+      {
+       "host": "gamelift-ping.ap-southeast-2.api.aws",
+       "udpEcho": 7770,
+       "icmp": true,
+       "note": "approx"
+      },
+      {
+       "host": "ec2.ap-southeast-2.amazonaws.com",
+       "tcpPorts": [
+        443
+       ],
+       "icmp": false,
+       "note": "approx"
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "RainbowSix.exe",
+     "RainbowSix_Vulkan.exe",
+     "RainbowSix_DX11.exe"
+    ]
+   }
+  },
+  {
+   "id": "minecraft-hypixel",
+   "name": {
+    "en": "Minecraft (Hypixel)",
+    "fa": "ماینکرفت (هایپیکسل)"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "minecraft-hypixel",
+   "regions": [
+    {
+     "id": "north-america",
+     "name": {
+      "en": "North America",
+      "fa": "آمریکای شمالی"
+     },
+     "targets": [
+      {
+       "host": "mc.hypixel.net",
+       "icmp": true,
+       "note": "official",
+       "tcpPorts": [
+        25565
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "windows": [
+     "javaw.exe"
+    ]
+   }
+  }
+ ]
+}
