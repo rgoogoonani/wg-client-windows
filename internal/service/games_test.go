@@ -49,6 +49,9 @@ func newGameHarnessWith(t *testing.T, opts Options) *harness {
 		t.Fatal(err)
 	}
 	opts.Gateway = func() (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
+	// The test servers are on loopback, which Windows' bypass prober (bound
+	// to the physical address) cannot reach.
+	opts.Bypass = func() gameping.Prober { return gameping.DirectProber{} }
 	return newHarnessWith(t, dir, opts)
 }
 
@@ -114,7 +117,9 @@ func TestGamesMonitorAndModes(t *testing.T) {
 	for {
 		raw = h.waitEvent(t, "monitor", 5*time.Second, func(string) bool { return true })
 		h.call(t, "monitor.start", map[string]any{"gameId": "testgame", "regionId": "r1"}, &snap)
-		ready := len(snap.Hops) == 5
+		// A sample lost on a busy machine keeps a hop red until it leaves
+		// the window, so wait for the verdict too.
+		ready := len(snap.Hops) == 5 && snap.Diagnosis == monitor.DiagOK
 		for _, hop := range snap.Hops {
 			ready = ready && hop.Status == monitor.StatusOK && hop.Samples >= 3
 		}

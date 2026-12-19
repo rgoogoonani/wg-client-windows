@@ -111,6 +111,9 @@ func fakeOpenVPN(scenario string) int {
 	upEnv("203.0.113.10")
 	send(">STATE:1700000001,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
 	send(">BYTECOUNT:1500,700")
+	// The driver may release the first hold twice; only a hold after a
+	// restart reconnects.
+	held := false
 	for {
 		line, err := r.ReadString('\n')
 		if err != nil {
@@ -125,8 +128,13 @@ func fakeOpenVPN(scenario string) int {
 			send(">UPDOWN:ENV,END")
 			send(">STATE:1700000002,RECONNECTING,SIGUSR1,,,,,")
 			send(">HOLD:Waiting for hold release:0")
+			held = true
 		case "hold release":
 			send("SUCCESS: hold release succeeded")
+			if !held {
+				continue
+			}
+			held = false
 			upEnv("203.0.113.11")
 			send(">STATE:1700000003,CONNECTED,SUCCESS,10.8.0.6,203.0.113.11,443,,")
 			send(">BYTECOUNT:2500,900")
