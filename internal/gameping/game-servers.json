@@ -1340,6 +1340,97 @@
    }
   },
   {
+   "id": "genshin-impact",
+   "name": {
+    "en": "Genshin Impact",
+    "fa": "گنشین ایمپکت"
+   },
+   "platforms": [
+    "android",
+    "windows"
+   ],
+   "icon": "genshin-impact",
+   "regions": [
+    {
+     "id": "europe",
+     "name": {
+      "en": "Europe",
+      "fa": "اروپا"
+     },
+     "targets": [
+      {
+       "host": "oseurodispatch.yuanshen.com",
+       "icmp": true,
+       "note": "login",
+       "tcpPorts": [
+        443
+       ]
+      }
+     ]
+    },
+    {
+     "id": "asia",
+     "name": {
+      "en": "Asia",
+      "fa": "آسیا"
+     },
+     "targets": [
+      {
+       "host": "osasiadispatch.yuanshen.com",
+       "icmp": true,
+       "note": "login",
+       "tcpPorts": [
+        443
+       ]
+      }
+     ]
+    },
+    {
+     "id": "america",
+     "name": {
+      "en": "America",
+      "fa": "آمریکا"
+     },
+     "targets": [
+      {
+       "host": "osusadispatch.yuanshen.com",
+       "icmp": true,
+       "note": "login",
+       "tcpPorts": [
+        443
+       ]
+      }
+     ]
+    },
+    {
+     "id": "tw-hk-mo",
+     "name": {
+      "en": "TW, HK, MO",
+      "fa": "تایوان، هنگ‌کنگ، ماکائو"
+     },
+     "targets": [
+      {
+       "host": "oschtdispatch.yuanshen.com",
+       "icmp": true,
+       "note": "login",
+       "tcpPorts": [
+        443
+       ]
+      }
+     ]
+    }
+   ],
+   "processes": {
+    "android": [
+     "com.miHoYo.GenshinImpact"
+    ],
+    "windows": [
+     "GenshinImpact.exe",
+     "YuanShen.exe"
+    ]
+   }
+  },
+  {
    "id": "valorant",
    "name": {
     "en": "VALORANT",
@@ -2011,6 +2102,27 @@
    "dynamic": {
     "type": "valve-sdr",
     "appid": 570
+   }
+  },
+  {
+   "id": "deadlock",
+   "name": {
+    "en": "Deadlock",
+    "fa": "ددلاک"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "icon": "deadlock",
+   "regions": [],
+   "processes": {
+    "windows": [
+     "deadlock.exe"
+    ]
+   },
+   "dynamic": {
+    "type": "valve-sdr",
+    "appid": 1422450
    }
   },
   {

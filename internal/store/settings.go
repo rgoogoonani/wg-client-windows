@@ -34,6 +34,28 @@ type SplitTunnel struct {
 	Apps []AppRule `json:"apps"`
 	// BypassIranDomains resolves and routes .ir domains outside the VPN.
 	BypassIranDomains bool `json:"bypassIranDomains"`
+	// BypassIranIPs routes Iranian IP ranges outside the VPN.
+	BypassIranIPs bool `json:"bypassIranIps"`
+}
+
+// Usage modes.
+const (
+	ModeEveryday = "everyday"
+	ModeGaming   = "gaming"
+	ModeCustom   = "custom"
+)
+
+// Gaming configures gaming mode.
+type Gaming struct {
+	GameID   string `json:"gameId,omitempty"`
+	RegionID string `json:"regionId,omitempty"`
+	// IncludeDiscord also routes Discord through the VPN.
+	IncludeDiscord bool `json:"includeDiscord"`
+	// PauseBackground stops list refreshes, update checks and probes while
+	// connected in gaming mode.
+	PauseBackground bool `json:"pauseBackground"`
+	// QuietNotifications keeps only critical notifications.
+	QuietNotifications bool `json:"quietNotifications"`
 }
 
 // Settings are the user's preferences. Defaults are chosen so that a user who
@@ -54,6 +76,11 @@ type Settings struct {
 	AllowLAN       bool        `json:"allowLan"`
 	MTUOverride    int         `json:"mtuOverride,omitempty"`
 	OnboardingDone bool        `json:"onboardingDone"`
+	// Mode is the usage mode the settings were set up for.
+	Mode   string `json:"mode"`
+	Gaming Gaming `json:"gaming"`
+	// Failover connects the next best profile when the current one fails.
+	Failover bool `json:"failover"`
 }
 
 // DefaultSettings returns the initial settings.
@@ -69,6 +96,9 @@ func DefaultSettings() Settings {
 		CheckUpdates:  true,
 		CustomDNS:     []string{"1.1.1.1", "8.8.8.8"},
 		Split:         SplitTunnel{Mode: SplitOff, BypassIranDomains: true},
+		Mode:          ModeEveryday,
+		Gaming:        Gaming{IncludeDiscord: true, PauseBackground: true, QuietNotifications: true},
+		Failover:      true,
 	}
 }
 
@@ -104,6 +134,11 @@ func (s *Settings) Normalize() {
 		apps = append(apps, a)
 	}
 	s.Split.Apps = apps
+	switch s.Mode {
+	case ModeEveryday, ModeGaming, ModeCustom:
+	default:
+		s.Mode = ModeCustom
+	}
 	if s.MTUOverride != 0 && (s.MTUOverride < 576 || s.MTUOverride > 9000) {
 		s.MTUOverride = 0
 	}

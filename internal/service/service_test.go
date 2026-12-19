@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
 	"github.com/rgoogoonani/wg-client-windows/internal/ipc"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
 	"github.com/rgoogoonani/wg-client-windows/internal/testutil/awgserver"
@@ -33,15 +34,18 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	dir := t.TempDir()
-	core, err := New(Options{
-		DataDir:   dir,
-		Protector: store.NopProtector{},
-		Driver:    &awg.NetDriver{},
-		IPInfo: func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error) {
-			return "203.0.113.7", "DE", 42 * time.Millisecond, nil
-		},
-	})
+	return newHarnessWith(t, t.TempDir(), Options{})
+}
+
+func newHarnessWith(t *testing.T, dir string, opts Options) *harness {
+	t.Helper()
+	opts.DataDir = dir
+	opts.Protector = store.NopProtector{}
+	opts.Driver = &awg.NetDriver{}
+	opts.IPInfo = func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error) {
+		return "203.0.113.7", "DE", 42 * time.Millisecond, nil
+	}
+	core, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +284,9 @@ func TestImportExportAndSettingsOverIPC(t *testing.T) {
 }
 
 func TestConnectProbeAndStatsOverIPC(t *testing.T) {
+	oldTargets := InternetTargets
+	InternetTargets = []gameping.Target{{Host: "10.99.0.1", ICMP: true}}
+	defer func() { InternetTargets = oldTargets }()
 	h := newHarness(t)
 	srv := startServer(t)
 

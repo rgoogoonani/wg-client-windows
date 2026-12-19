@@ -46,6 +46,9 @@ type Manager struct {
 	OnStatus func(Status)
 	// OnNotify reports events worth a desktop notification.
 	OnNotify func(kind string, data map[string]any)
+	// OnFailed is called (in its own goroutine) when a session gives up:
+	// the profile could not connect or the connection died for good.
+	OnFailed func(profileID string, err error)
 	// IPInfo looks up the public IP and country through the tunnel.
 	IPInfo func(ctx context.Context, c Conn) (ip, country string, latency time.Duration, err error)
 
@@ -110,6 +113,15 @@ func (m *Manager) setStatus(sess int, fn func(*Status)) {
 	m.mu.Unlock()
 	if cb != nil {
 		cb(st)
+	}
+}
+
+func (m *Manager) failed(sess int, profileID string, err error) {
+	m.mu.Lock()
+	current := sess == m.session
+	m.mu.Unlock()
+	if current && m.OnFailed != nil {
+		go m.OnFailed(profileID, err)
 	}
 }
 
@@ -282,6 +294,7 @@ func (m *Manager) run(ctx context.Context, sess int, req *Request) {
 				if everConnected {
 					m.notify(NotifyDisconnected, map[string]any{"profile": req.Name, "error": err.Error()})
 				}
+				m.failed(sess, req.ProfileID, err)
 				return
 			}
 			m.setStatus(sess, func(s *Status) {
@@ -326,6 +339,7 @@ func (m *Manager) run(ctx context.Context, sess int, req *Request) {
 				s.RxRate, s.TxRate = 0, 0
 			})
 			m.notify(NotifyDisconnected, map[string]any{"profile": req.Name, "error": result.Error()})
+			m.failed(sess, req.ProfileID, result)
 			return
 		}
 		m.setStatus(sess, func(s *Status) {

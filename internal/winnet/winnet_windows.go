@@ -281,3 +281,49 @@ func GUIDFor(name string) *windows.GUID {
 	g.Data4[0] = g.Data4[0]&0x3f | 0x80
 	return g
 }
+
+// DefaultGateway4 returns the IPv4 default gateway with the lowest metric
+// (routes without a next hop, such as VPN adapters, are skipped), the local
+// address on that interface and its index.
+func DefaultGateway4() (gw, local netip.Addr, index uint32, err error) {
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		return gw, local, 0, err
+	}
+	lowest := ^uint32(0)
+	var luid winipcfg.LUID
+	for i := range rows {
+		r := &rows[i]
+		if r.DestinationPrefix.PrefixLength != 0 {
+			continue
+		}
+		nh := r.NextHop.Addr()
+		if !nh.IsValid() || nh.IsUnspecified() {
+			continue
+		}
+		ifrow, err := r.InterfaceLUID.Interface()
+		if err != nil || ifrow.OperStatus != winipcfg.IfOperStatusUp {
+			continue
+		}
+		iface, err := r.InterfaceLUID.IPInterface(windows.AF_INET)
+		if err != nil {
+			continue
+		}
+		if m := r.Metric + iface.Metric; m < lowest {
+			lowest, gw, index, luid = m, nh, r.InterfaceIndex, r.InterfaceLUID
+		}
+	}
+	if !gw.IsValid() {
+		return gw, local, 0, errors.New("no default gateway")
+	}
+	addrs, err := winipcfg.GetUnicastIPAddressTable(windows.AF_INET)
+	if err == nil {
+		for i := range addrs {
+			if addrs[i].InterfaceLUID == luid {
+				local = addrs[i].Address.Addr()
+				break
+			}
+		}
+	}
+	return gw, local, index, nil
+}

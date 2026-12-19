@@ -86,6 +86,10 @@ func (u *subscriptionUpdater) start() {
 			case <-stop:
 				return
 			case <-timer.C:
+				if u.c.backgroundPaused() {
+					timer.Reset(5 * time.Minute)
+					continue
+				}
 				for _, s := range u.list() {
 					if s.AutoRefresh && time.Since(s.LastUpdate) > SubscriptionRefreshInterval {
 						ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

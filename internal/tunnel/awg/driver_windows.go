@@ -310,3 +310,14 @@ func SetUnicastInterface(s windows.Handle, family winipcfg.AddressFamily, index 
 }
 
 var _ tunnel.Conn = (*FullTunnel)(nil)
+
+// TunnelAddr returns the IPv4 address of the tunnel; probes sourced from it
+// leave through the tunnel (strong host model).
+func (t *FullTunnel) TunnelAddr() netip.Addr {
+	for _, p := range t.cfg.Interface.Addresses {
+		if p.Addr().Is4() {
+			return p.Addr()
+		}
+	}
+	return netip.Addr{}
+}

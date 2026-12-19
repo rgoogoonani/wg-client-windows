@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/netip"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/rgoogoonani/wg-client-windows/internal/app"
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
+	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
 	"github.com/rgoogoonani/wg-client-windows/internal/importer"
 	"github.com/rgoogoonani/wg-client-windows/internal/stats"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
@@ -35,6 +38,12 @@ type Options struct {
 	IPInfo func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error)
 	// Platform specific extras reported by app.info.
 	Extras func() map[string]any
+	// Gateway overrides the default router lookup (tests).
+	Gateway func() (netip.Addr, error)
+	// Bypass overrides the prober used for measurements outside the VPN.
+	Bypass func() gameping.Prober
+	// HTTPClient is used for list downloads (default: a 20 s client).
+	HTTPClient *http.Client
 }
 
 // Core wires everything together.
@@ -52,6 +61,11 @@ type Core struct {
 	probeMu     sync.Mutex
 	probeCancel context.CancelFunc
 	subs        *subscriptionUpdater
+	games       *gameState
+	pathmon     pathMonitor
+	quality     qualityCache
+	fail        failoverState
+	stopLoops   chan struct{}
 }
 
 // New opens the data directory and prepares the service.
@@ -83,13 +97,25 @@ func New(opts Options) (*Core, error) {
 		IPInfo:   ipinfo,
 		OnStatus: func(s tunnel.Status) { c.Bus.Publish("status", s) },
 		OnNotify: func(kind string, data map[string]any) {
-			if c.Settings.Get().Notifications {
-				c.Bus.Publish("notify", map[string]any{"kind": kind, "data": data})
+			s := c.Settings.Get()
+			if !s.Notifications {
+				return
 			}
+			// Gaming mode keeps only what the player must know.
+			if s.Mode == store.ModeGaming && s.Gaming.QuietNotifications && kind != tunnel.NotifyDisconnected && kind != tunnel.NotifyQuota100 {
+				return
+			}
+			c.Bus.Publish("notify", map[string]any{"kind": kind, "data": data})
 		},
 	}
+	c.games = newGameState(opts.DataDir, opts.HTTPClient)
 	c.registerMethods()
+	c.registerGameMethods()
+	c.registerMonitorMethods()
+	c.registerModeMethods()
+	c.Manager.OnFailed = c.onFailed
 	c.subs = newSubscriptionUpdater(c)
+	c.stopLoops = make(chan struct{})
 	return c, nil
 }
 
@@ -98,6 +124,8 @@ func (c *Core) Start() {
 	c.Log.Logf("%s %s service starting on %s/%s", app.Name, app.Version, runtime.GOOS, runtime.GOARCH)
 	c.Manager.Start()
 	c.subs.start()
+	go c.refreshGamesLoop(c.stopLoops)
+	go c.failoverWatch(c.stopLoops)
 	s := c.Settings.Get()
 	if s.AutoConnect && s.LastProfileID != "" {
 		if _, err := c.Store.Get(s.LastProfileID); err == nil {
@@ -111,6 +139,13 @@ func (c *Core) Start() {
 
 // Stop disconnects and saves everything.
 func (c *Core) Stop() {
+	close(c.stopLoops)
+	c.stopMonitor(true)
+	c.games.mu.Lock()
+	if c.games.cancel != nil {
+		c.games.cancel()
+	}
+	c.games.mu.Unlock()
 	c.subs.stop()
 	c.probeMu.Lock()
 	if c.probeCancel != nil {
@@ -121,6 +156,13 @@ func (c *Core) Stop() {
 	_ = c.Stats.Flush()
 	c.Log.Logf("service stopped")
 	c.Log.Close()
+}
+
+// backgroundPaused reports whether gaming mode asked to keep the network
+// quiet (no list refreshes, update checks or scheduled probes).
+func (c *Core) backgroundPaused() bool {
+	s := c.Settings.Get()
+	return s.Mode == store.ModeGaming && s.Gaming.PauseBackground && c.Manager.Status().State == tunnel.StateConnected
 }
 
 // RPCError is returned to the UI with a stable code.
