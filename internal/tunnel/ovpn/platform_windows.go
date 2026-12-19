@@ -76,6 +76,9 @@ func NewWindowsDriver(appDir, workDir string, logf func(string, ...any)) *Driver
 		},
 		Configure: func(cmd *exec.Cmd) {
 			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+			if dir := filepath.Dir(cmd.Path); strings.EqualFold(dir, filepath.Join(appDir, "openvpn")) {
+				cmd.Env = bundledSSLEnv(os.Environ(), dir)
+			}
 		},
 		Started: func(p *os.Process) {
 			if err := killWithService(p.Pid); err != nil {

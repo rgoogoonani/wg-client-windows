@@ -121,12 +121,20 @@ Section "Install"
   SetOutPath "$INSTDIR"
 
   ; Network drivers into the driver store; the service creates its adapters
-  ; with tapctl when OpenVPN is first used.
+  ; with tapctl when OpenVPN is first used. ovpn-dco needs Windows 10 2004
+  ; (build 19041); build 20348 and later use its NetAdapterCx 2.1 build,
+  ; like OpenVPN's own installer. Older systems use TAP only.
   DetailPrint $(Drivers)
+  ReadRegStr $1 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
   ${DisableX64FSRedirection}
-  nsExec::ExecToLog '"$SYSDIR\pnputil.exe" /add-driver "$INSTDIR\drivers\ovpn-dco\*.inf" /install'
-  Pop $0
-  nsExec::ExecToLog '"$SYSDIR\pnputil.exe" /add-driver "$INSTDIR\drivers\tap-windows6\*.inf" /install'
+  ${If} $1 >= 20348
+    nsExec::ExecToLog '"$SYSDIR\pnputil.exe" /add-driver "$INSTDIR\drivers\ovpn-dco\Win11\ovpn-dco.inf" /install'
+    Pop $0
+  ${ElseIf} $1 >= 19041
+    nsExec::ExecToLog '"$SYSDIR\pnputil.exe" /add-driver "$INSTDIR\drivers\ovpn-dco\Win10\ovpn-dco.inf" /install'
+    Pop $0
+  ${EndIf}
+  nsExec::ExecToLog '"$SYSDIR\pnputil.exe" /add-driver "$INSTDIR\drivers\tap-windows6\OemVista.inf" /install'
   Pop $0
   ${EnableX64FSRedirection}
 

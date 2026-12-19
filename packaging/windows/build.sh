@@ -44,14 +44,14 @@ fi
 QUAD="$NUMERIC.0"
 
 need() { command -v "$1" >/dev/null || { echo "missing tool: $1" >&2; exit 1; }; }
-for t in go npm makensis msiextract gpg unzip curl sha256sum; do need "$t"; done
+for t in go npm makensis msiextract msiinfo gpg unzip curl sha256sum; do need "$t"; done
 
 log() { printf '\n== %s\n' "$*"; }
 
 rm -rf "$WORK"
 rm -f "$DIST"/WGClient-*-setup.exe "$DIST"/openvpn-*.tar.gz "$DIST"/SHA256SUMS.txt
 STAGE="$WORK/stage"
-mkdir -p "$STAGE/openvpn" "$STAGE/drivers/ovpn-dco" "$STAGE/drivers/tap-windows6" \
+mkdir -p "$STAGE/openvpn" "$STAGE/drivers/tap-windows6" \
   "$STAGE/licenses" "$WORK/dl" "$DIST"
 
 fetch() { # fetch <url-or-path> <dest>
@@ -117,21 +117,62 @@ cp "$bin/openvpn.exe" "$STAGE/openvpn/"
 tapctl=$(find "$WORK/openvpn" -type f -iname tapctl.exe | head -n1)
 [[ -n "$tapctl" ]] || { echo "tapctl.exe not found in the MSI" >&2; exit 1; }
 cp "$tapctl" "$STAGE/openvpn/"
-find "$bin" -maxdepth 1 -type f -iname '*.dll' -exec cp {} "$STAGE/openvpn/" \;
+# What openvpn.exe and tapctl.exe import, plus OpenSSL's legacy provider
+# (old ciphers such as BF-CBC); the service points OPENSSL_MODULES there.
+for dll in libcrypto-3-x64.dll libssl-3-x64.dll libpkcs11-helper-1.dll vcruntime140.dll; do
+  [[ -f "$bin/$dll" ]] || { echo "$dll not found in the MSI" >&2; exit 1; }
+  cp "$bin/$dll" "$STAGE/openvpn/"
+done
+legacy=$(find "$WORK/openvpn" -type f -ipath '*/ssl/modules/legacy.dll' | head -n1)
+[[ -n "$legacy" ]] || { echo "OpenSSL legacy provider not found in the MSI" >&2; exit 1; }
+mkdir -p "$STAGE/openvpn/ssl/modules"
+cp "$legacy" "$STAGE/openvpn/ssl/modules/"
 
-# copy_driver <inf name pattern> <dest>: the driver folder for amd64.
-copy_driver() {
-  local inf
-  inf=$(find "$WORK/openvpn" -type f -iname "$1" | grep -viE 'arm64|x86|i386' | head -n1 || true)
-  [[ -n "$inf" ]] || { echo "driver $1 not found in the MSI" >&2; exit 1; }
-  find "$(dirname "$inf")" -maxdepth 1 -type f \( -iname '*.inf' -o -iname '*.sys' -o -iname '*.cat' \) \
-    -exec cp {} "$2/" \;
-}
-copy_driver 'ovpn-dco.inf' "$STAGE/drivers/ovpn-dco"
-copy_driver 'OemVista.inf' "$STAGE/drivers/tap-windows6"
+# ovpn-dco comes in two builds: Win10 (Windows 10 2004 and later) and Win11
+# (NetAdapterCx 2.1, build 20348 and later). Setup installs the one that fits.
+for v in Win10 Win11; do
+  inf=$(find "$WORK/openvpn" -type f -ipath "*/ovpn-dco/$v/ovpn-dco.inf" | head -n1)
+  [[ -n "$inf" ]] || { echo "ovpn-dco $v driver not found in the MSI" >&2; exit 1; }
+  mkdir -p "$STAGE/drivers/ovpn-dco/$v"
+  cp "$(dirname "$inf")"/ovpn-dco.{inf,sys,cat} "$STAGE/drivers/ovpn-dco/$v/"
+done
+
+# tap-windows6 ships inside the MSI's driver installer (a custom action DLL)
+# as resources; the WHQL build is the one Windows 10 and 11 load.
+found=
+for stream in $(msiinfo streams "$WORK/dl/openvpn.msi" | grep '^Binary\.installer\.dll'); do
+  msiinfo extract "$WORK/dl/openvpn.msi" "$stream" >"$WORK/ca.dll"
+  rm -rf "$WORK/ca"
+  (cd "$HERE" && go run github.com/tc-hib/go-winres@v0.3.3 extract --dir "$WORK/ca" "$WORK/ca.dll") >/dev/null
+  if [[ -f "$WORK/ca/RT_RCDATA_DRIVER-WHQL.SYS_0409.bin" ]]; then
+    cp "$WORK/ca/RT_RCDATA_DRIVER-WHQL.INF_0409.bin" "$STAGE/drivers/tap-windows6/OemVista.inf"
+    cp "$WORK/ca/RT_RCDATA_DRIVER-WHQL.SYS_0409.bin" "$STAGE/drivers/tap-windows6/tap0901.sys"
+    cp "$WORK/ca/RT_RCDATA_DRIVER-WHQL.CAT_0409.bin" "$STAGE/drivers/tap-windows6/tap0901.cat"
+    found=1
+  fi
+done
+[[ -n "$found" ]] || { echo "tap-windows6 driver not found in the MSI" >&2; exit 1; }
+grep -q 'tap0901.NTamd64' "$STAGE/drivers/tap-windows6/OemVista.inf" ||
+  { echo "unexpected tap-windows6 INF" >&2; exit 1; }
 mkdir -p "$STAGE/licenses/openvpn"
 find "$WORK/openvpn" -type f \( -iname 'COPYING*' -o -iname 'license*' -o -iname 'COPYRIGHT*' \) \
   -exec cp {} "$STAGE/licenses/openvpn/" \;
+cat >"$STAGE/licenses/openvpn/drivers.txt" <<EOF
+Network drivers from the OpenVPN $OPENVPN_VERSION installer, unmodified:
+
+ovpn-dco-win (drivers\\ovpn-dco): Copyright OpenVPN Inc., MIT license.
+  Source: https://github.com/OpenVPN/ovpn-dco-win
+
+tap-windows6 9.27.0 (drivers\\tap-windows6): Copyright OpenVPN Inc., GNU General
+  Public License version 2.
+  Source: https://github.com/OpenVPN/tap-windows6
+  Binaries built with the Microsoft Windows Driver Kit; the WDK code is not
+  covered by the GPL (system library exception).
+
+openvpn.exe, tapctl.exe and the libraries in the openvpn folder are GPL-2.0
+(OpenVPN, with the OpenSSL exception) and Apache-2.0 (OpenSSL); the OpenVPN
+source code is published next to every WG Client release.
+EOF
 
 # OpenVPN is GPL-2.0: every release carries its source next to the setup.
 fetch "${OPENVPN_SRC:-$OPENVPN_SRC_URL}" "$WORK/dl/openvpn-$OPENVPN_VERSION.tar.gz"
