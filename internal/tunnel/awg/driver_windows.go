@@ -321,3 +321,27 @@ func (t *FullTunnel) TunnelAddr() netip.Addr {
 	}
 	return netip.Addr{}
 }
+
+// OwnAdapterLUID returns the LUID of this app's adapter (0 when absent).
+func OwnAdapterLUID() winipcfg.LUID {
+	luid, err := winipcfg.LUIDFromGUID(winnet.GUIDFor(AdapterName))
+	if err != nil {
+		return 0
+	}
+	return luid
+}
+
+// PinToPhysical keeps a bind's sockets on the physical network (used by
+// temporary test tunnels while the main tunnel owns the default route).
+func PinToPhysical(b conn.Bind) {
+	binder, ok := b.(conn.BindSocketToInterface)
+	if !ok {
+		return
+	}
+	if idx, _, err := winnet.DefaultInterface(windows.AF_INET, OwnAdapterLUID()); err == nil && idx != 0 {
+		_ = binder.BindSocketToInterface4(idx, false)
+	}
+	if idx, _, err := winnet.DefaultInterface(windows.AF_INET6, OwnAdapterLUID()); err == nil && idx != 0 {
+		_ = binder.BindSocketToInterface6(idx, false)
+	}
+}

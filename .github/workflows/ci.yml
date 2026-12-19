@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: auto
+  WINTUN_URL: https://www.wintun.net/builds/wintun-0.14.1.zip
+  WINTUN_SHA256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+
+jobs:
+  linux:
+    name: Linux tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+      - name: Format
+        run: test -z "$(gofmt -l cmd internal)"
+      - name: Unit and integration tests
+        run: go test -race -count=1 ./...
+      - name: Split engine on a real TUN device
+        run: sudo -E env "PATH=$PATH" go test -race -count=1 -run TestEngineOnLinuxTUN -v ./internal/split/
+
+  windows:
+    name: Windows build and tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Wintun
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:WINTUN_URL -OutFile wintun.zip
+          $hash = (Get-FileHash wintun.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:WINTUN_SHA256) { throw "wintun.zip hash mismatch: $hash" }
+          Expand-Archive wintun.zip -DestinationPath wintun
+          Copy-Item wintun\wintun\bin\amd64\wintun.dll C:\Windows\System32\wintun.dll
+      - name: Unit tests
+        run: go test -count=1 ./...
+      - name: End-to-end tunnel tests (real adapters, routes and firewall)
+        env:
+          WGC_E2E: "1"
+        run: go test -count=1 -v -timeout 10m -run "TestE2E|TestWindowsOwner|TestDirectProber" ./internal/tunnel/awg/ ./internal/split/ ./internal/gameping/
+      - name: Build
+        shell: pwsh
+        run: |
+          $v = "0.0.0-ci.$env:GITHUB_RUN_NUMBER"
+          go build -trimpath -ldflags "-s -w -X github.com/rgoogoonani/wg-client-windows/internal/app.Version=$v" -o dist/wgclient.exe ./cmd/wgclient
+          dist/wgclient.exe /version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wgclient-windows-amd64
+          path: dist/
