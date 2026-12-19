@@ -115,8 +115,8 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 			routes = append(routes, &winipcfg.RouteData{Destination: r.Dst.Masked(), NextHop: nh, Metric: r.Metric})
 		}
 	}
-	if err := luid.SetRoutesForFamily(family, routes); err != nil {
-		return fmt.Errorf("setting routes: %w", err)
+	if err := setRoutes(luid, family, routes); err != nil {
+		return err
 	}
 
 	ipif, err := luid.IPInterface(family)
@@ -145,6 +145,39 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 	}
 	if err := luid.SetDNS(family, dns, spec.DNSSearch); err != nil {
 		return fmt.Errorf("setting DNS: %w", err)
+	}
+	return nil
+}
+
+// setRoutes replaces the interface's routes of one family. Unlike
+// winipcfg's SetRoutesForFamily it tolerates routes that Windows removes
+// or adds by itself meanwhile (right after an address was assigned), and
+// retries while a new interface is not ready for routes yet.
+func setRoutes(luid winipcfg.LUID, family winipcfg.AddressFamily, routes []*winipcfg.RouteData) error {
+	rows, err := winipcfg.GetIPForwardTable2(family)
+	if err != nil {
+		return fmt.Errorf("reading routes: %w", err)
+	}
+	for i := range rows {
+		if rows[i].InterfaceLUID != luid {
+			continue
+		}
+		if err := rows[i].Delete(); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+			return fmt.Errorf("removing route %s: %w", rows[i].DestinationPrefix.Prefix(), err)
+		}
+	}
+	for _, r := range routes {
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			err := luid.AddRoute(r.Destination, r.NextHop, r.Metric)
+			if err == nil || errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
+				break
+			}
+			if !errors.Is(err, windows.ERROR_NOT_FOUND) || time.Now().After(deadline) {
+				return fmt.Errorf("adding route %s: %w", r.Destination, err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	return nil
 }
