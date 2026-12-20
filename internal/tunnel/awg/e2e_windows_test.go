@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ func e2e(t *testing.T) (*awgserver.Server, *config.Parsed) {
 	if os.Getenv("WGC_E2E") != "1" {
 		t.Skip("set WGC_E2E=1 to run end-to-end tests (needs administrator and wintun.dll)")
 	}
+	warmUpDriver(t)
 	_, local, _, err := winnet.DefaultGateway4()
 	if err != nil || !local.IsValid() {
 		t.Fatalf("no physical IPv4 address: %v", err)
@@ -43,6 +45,33 @@ func e2e(t *testing.T) (*awgserver.Server, *config.Parsed) {
 		t.Fatal(err)
 	}
 	return srv, parsed
+}
+
+var driverWarm sync.Once
+
+// warmUpDriver creates one adapter before the first test: installing the
+// Wintun driver on a fresh machine can take the network away for a few
+// seconds, which must not be blamed on a tunnel.
+func warmUpDriver(t *testing.T) {
+	driverWarm.Do(func() {
+		start := time.Now()
+		nt, err := createWintun("Green Ping Client warm-up", 1280)
+		if err != nil {
+			t.Logf("warm-up adapter: %v", err)
+			return
+		}
+		nt.Close()
+		for time.Since(start) < time.Minute {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_, err = net.DefaultResolver.LookupNetIP(ctx, "ip4", "api.github.com")
+			cancel()
+			if err == nil {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		t.Logf("driver warm-up took %v (name resolution: %v)", time.Since(start).Round(time.Second), err)
+	})
 }
 
 func get(t *testing.T, url string, timeout time.Duration) (string, error) {
@@ -100,6 +129,9 @@ func lookupAfterTunnel(t *testing.T, name string) []netip.Addr {
 			ips, gerr := goRes.LookupNetIP(ctx, "ip4", name)
 			cancel()
 			t.Logf("Go resolver (DNS servers queried directly): %v %v", ips, gerr)
+			ctx, cancel = context.WithTimeout(context.Background(), 6*time.Second)
+			checkDial(ctx, t.Logf, "direct", plainDialer{})
+			cancel()
 		}
 		if time.Since(start) > 40*time.Second {
 			t.Fatalf("resolving %s still fails after %v: %v", name, time.Since(start).Round(time.Second), err)
