@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
+	"github.com/rgoogoonani/wg-client-windows/internal/testutil/awgserver"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
 )
@@ -55,11 +56,23 @@ type probeRecorder struct {
 
 func (r *probeRecorder) start(t *testing.T, wgText string) func(ctx context.Context, req *tunnel.Request) (tunnel.Conn, error) {
 	return func(ctx context.Context, req *tunnel.Request) (tunnel.Conn, error) {
+		wgText := wgText
 		if req.Parsed.OVPN == nil || req.Secret.Username != "u" {
 			return nil, fmt.Errorf("unexpected request %+v", req)
 		}
 		if strings.Contains(req.Name, "broken") {
 			return nil, tunnel.Errorf(tunnel.CodeAuthFailed, "the username or password was not accepted")
+		}
+		// Every test connection gets its own server: two tunnels with one
+		// key would take each other's replies (the server follows the
+		// newest endpoint), which real OpenVPN connections never do.
+		if wgText == "" {
+			srv, err := awgserver.Start("127.0.0.1", awgserver.DefaultObfuscation, "10.99.0.0/24")
+			if err != nil {
+				return nil, err
+			}
+			t.Cleanup(srv.Close)
+			wgText = srv.ClientConfig
 		}
 		p, err := config.Parse(wgText, nil)
 		if err != nil {
@@ -91,9 +104,8 @@ func (r *probeRecorder) start(t *testing.T, wgText string) func(ctx context.Cont
 }
 
 func TestOpenVPNProfilesAreTestedWithoutConnecting(t *testing.T) {
-	srv := startServer(t)
 	rec := &probeRecorder{}
-	h := newGameHarnessWith(t, Options{ProbeOVPN: rec.start(t, srv.ClientConfig)})
+	h := newGameHarnessWith(t, Options{ProbeOVPN: rec.start(t, "")})
 
 	var files []ImportFile
 	for _, name := range []string{"ovpn-a", "ovpn-b", "ovpn-c", "ovpn-broken"} {
