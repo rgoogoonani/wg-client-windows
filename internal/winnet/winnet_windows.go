@@ -154,7 +154,19 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 	if err := luid.SetDNS(family, dns, spec.DNSSearch); err != nil {
 		return fmt.Errorf("setting DNS: %w", err)
 	}
+	FlushDNSCache()
 	return nil
+}
+
+var procDnsFlushResolverCache = windows.NewLazySystemDLL("dnsapi.dll").NewProc("DnsFlushResolverCache")
+
+// FlushDNSCache empties Windows' DNS cache (ipconfig /flushdns), so names
+// looked up before the tunnel changed (including answers the network's
+// own DNS forged or refused) are asked again through the new path.
+func FlushDNSCache() {
+	if procDnsFlushResolverCache.Find() == nil {
+		procDnsFlushResolverCache.Call()
+	}
 }
 
 // waitAddresses waits until Windows accepts the interface's addresses
@@ -220,6 +232,7 @@ func Flush(luid winipcfg.LUID) {
 		_ = luid.FlushIPAddresses(f)
 		_ = luid.FlushDNS(f)
 	}
+	FlushDNSCache()
 }
 
 // DefaultInterface returns the interface with the best default route,

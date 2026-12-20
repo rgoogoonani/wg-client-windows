@@ -403,6 +403,7 @@ func (p *winPlatform) Up(c *Conn, info UpInfo) error {
 		return fmt.Errorf("firewall rules: %w", err)
 	}
 	p.firewall = true
+	winnet.FlushDNSCache()
 	return nil
 }
 
@@ -515,6 +516,7 @@ func (p *winPlatform) Close() {
 		_ = p.dnsLUID.FlushDNS(windows.AF_INET)
 		p.dnsLUID = 0
 	}
+	winnet.FlushDNSCache()
 	if p.metricLUID != 0 {
 		restoreMetric(p.metricLUID)
 		p.metricLUID = 0
