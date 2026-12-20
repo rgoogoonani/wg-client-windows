@@ -81,6 +81,28 @@ func logRoutes(logf func(string, ...any)) {
 	logf("diag: DNS servers: %s", strings.Join(dns, "; "))
 }
 
+// logAddresses lists an interface's IPv4 addresses and whether Windows
+// accepted them (an address still being checked or found duplicate
+// cannot be used).
+func logAddresses(logf func(string, ...any), label string, luid winipcfg.LUID) {
+	rows, err := winipcfg.GetUnicastIPAddressTable(windows.AF_INET)
+	if err != nil {
+		return
+	}
+	var out []string
+	for i := range rows {
+		if rows[i].InterfaceLUID != luid {
+			continue
+		}
+		state := "ok"
+		if rows[i].DadState != winipcfg.DadStatePreferred {
+			state = fmt.Sprintf("state %d", rows[i].DadState)
+		}
+		out = append(out, fmt.Sprintf("%s/%d %s", rows[i].Address.Addr(), rows[i].OnLinkPrefixLength, state))
+	}
+	logf("diag: %s addresses: %s", label, strings.Join(out, ", "))
+}
+
 // checkDial reports whether a dialer reaches a well known address.
 func checkDial(ctx context.Context, logf func(string, ...any), label string, d split.Dialer) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -162,6 +184,7 @@ func (d *diag) stop() {
 func (t *FullTunnel) report(ctx context.Context, logf func(string, ...any)) {
 	logHandshake(logf, t.Snapshot())
 	logf("diag: encrypted traffic leaves through interface #%d", t.boundIdx.Load())
+	logAddresses(logf, "tunnel "+ifaceName(t.luid), t.luid)
 	logRoutes(logf)
 	checkResolver(ctx, logf)
 	checkDial(ctx, logf, "through the tunnel", plainDialer{})

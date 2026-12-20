@@ -162,11 +162,12 @@ func (b *Bridge) setUp(up bool) {
 	b.up = up
 	b.mu.Unlock()
 	if changed {
-		b.Publish(serviceEvent(up))
+		// OnEvent first, so the tray has caught up when the page hears.
 		if b.OnEvent != nil {
 			data, _ := json.Marshal(map[string]bool{"up": up})
 			b.OnEvent("service", data)
 		}
+		b.Publish(serviceEvent(up))
 	}
 }
 
@@ -195,15 +196,14 @@ func (b *Bridge) Run(ctx context.Context) {
 }
 
 func (b *Bridge) relay(raw json.RawMessage) {
+	if b.OnEvent != nil {
+		var ev struct {
+			Type string          `json:"type"`
+			Data json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(raw, &ev) == nil {
+			b.OnEvent(ev.Type, ev.Data)
+		}
+	}
 	b.Publish(raw)
-	if b.OnEvent == nil {
-		return
-	}
-	var ev struct {
-		Type string          `json:"type"`
-		Data json.RawMessage `json:"data"`
-	}
-	if json.Unmarshal(raw, &ev) == nil {
-		b.OnEvent(ev.Type, ev.Data)
-	}
 }
