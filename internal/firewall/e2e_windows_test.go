@@ -40,6 +40,25 @@ func dnsQuery(server string) error {
 	return err
 }
 
+// dnsQueryFrom sends the query from an unconnected UDP socket, the way
+// the WireGuard bind sends its packets.
+func dnsQueryFrom(server string) error {
+	pc, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		return err
+	}
+	defer pc.Close()
+	q := []byte{0x56, 0x78, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+		7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1}
+	_ = pc.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := pc.WriteToUDPAddrPort(q, netip.MustParseAddrPort(server)); err != nil {
+		return err
+	}
+	buf := make([]byte, 512)
+	_, _, err = pc.ReadFromUDPAddrPort(buf)
+	return err
+}
+
 func otherProcessReaches(t *testing.T) bool {
 	t.Helper()
 	cmd := exec.Command("curl.exe", "-s", "-m", "6", "-o", "NUL", "http://1.1.1.1/")
@@ -61,6 +80,12 @@ func TestE2EFirewallPermitsThisProcess(t *testing.T) {
 		t.Fatalf("kill switch blocked this process: %v", err)
 	}
 	c.Close()
+	if err := dnsQuery("1.1.1.1:53"); err != nil {
+		t.Fatalf("kill switch blocked UDP of this process: %v", err)
+	}
+	if err := dnsQueryFrom("1.1.1.1:53"); err != nil {
+		t.Fatalf("kill switch blocked unconnected UDP of this process: %v", err)
+	}
 	if otherProcessReaches(t) {
 		t.Fatal("kill switch let another program through")
 	}
