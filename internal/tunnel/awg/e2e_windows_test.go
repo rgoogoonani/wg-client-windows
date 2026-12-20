@@ -75,6 +75,39 @@ func getAt(t *testing.T, url string, ip netip.Addr, timeout time.Duration) (stri
 	return string(b), err
 }
 
+// lookupAfterTunnel resolves a public name right after another test's
+// tunnel went away. Name resolution must work again at once; if it does
+// not, the routes and DNS servers are logged and the time it takes to
+// recover is reported.
+func lookupAfterTunnel(t *testing.T, name string) []netip.Addr {
+	t.Helper()
+	start := time.Now()
+	for try := 0; ; try++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", name)
+		cancel()
+		if err == nil && len(ips) > 0 {
+			if try > 0 {
+				t.Errorf("resolving %s worked again only after %v", name, time.Since(start).Round(time.Second))
+			}
+			return ips
+		}
+		if try == 0 {
+			t.Logf("resolving %s: %v", name, err)
+			logRoutes(t.Logf)
+			goRes := &net.Resolver{PreferGo: true}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ips, gerr := goRes.LookupNetIP(ctx, "ip4", name)
+			cancel()
+			t.Logf("Go resolver (DNS servers queried directly): %v %v", ips, gerr)
+		}
+		if time.Since(start) > 40*time.Second {
+			t.Fatalf("resolving %s still fails after %v: %v", name, time.Since(start).Round(time.Second), err)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
 func waitHandshake(t *testing.T, c tunnel.Conn) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -126,6 +159,10 @@ func TestE2EFullTunnel(t *testing.T) {
 	r = gameping.MeasureTarget(ctx, p, gameping.Target{Host: "10.99.0.1", TCPPorts: []int{81}}, gameping.Options{})
 	t.Logf("refused TCP through the tunnel: %+v", r)
 	_ = srv
+
+	// Disconnecting gives the computer its own DNS back at once.
+	ft.Close()
+	lookupAfterTunnel(t, "api.github.com")
 }
 
 func TestE2ESplitTunnel(t *testing.T) {
@@ -137,10 +174,7 @@ func TestE2ESplitTunnel(t *testing.T) {
 	t.Cleanup(func() { selfPID = old })
 	// The test server's DNS only knows game.test and the capture adapter
 	// sends every query through the VPN, so look up the public host first.
-	pub, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip4", "api.github.com")
-	if err != nil || len(pub) == 0 {
-		t.Fatalf("resolving api.github.com: %v", err)
-	}
+	pub := lookupAfterTunnel(t, "api.github.com")
 	exe, _ := os.Executable()
 	self := strings.ToLower(filepath.Base(exe))
 	settings := store.DefaultSettings()
