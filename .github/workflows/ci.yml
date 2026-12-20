@@ -68,6 +68,9 @@ jobs:
         shell: bash
         run: go test -count=1 -json ./... | go run ./tools/ci/annotate
       - name: End-to-end tunnel tests (real adapters, routes and firewall)
+        # Runs even when a unit test failed, so one flaky test does not hide
+        # the end-to-end results.
+        if: success() || failure()
         env:
           WGC_E2E: "1"
         shell: bash

@@ -246,9 +246,21 @@ func MeasureTarget(ctx context.Context, p Prober, t Target, o Options) Result {
 	res := Result{Host: t.Host, Grade: GradeNone}
 	ip, err := netip.ParseAddr(t.Host)
 	if err != nil {
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		addrs, rerr := p.Resolve(rctx, t.Host)
-		cancel()
+		// One lost DNS packet should not make a server unreachable: try
+		// the lookup twice.
+		var addrs []netip.Addr
+		var rerr error
+		for try := 0; try < 2 && ctx.Err() == nil; try++ {
+			rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			addrs, rerr = p.Resolve(rctx, t.Host)
+			cancel()
+			if rerr == nil && len(addrs) > 0 {
+				break
+			}
+		}
+		if rerr == nil && ctx.Err() != nil && len(addrs) == 0 {
+			rerr = ctx.Err()
+		}
 		if rerr != nil || len(addrs) == 0 {
 			if rerr == nil {
 				rerr = errors.New("no addresses")
