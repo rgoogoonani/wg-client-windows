@@ -127,12 +127,12 @@ func warpTrace(t *testing.T, timeout time.Duration) (string, error) {
 	return "", fmt.Errorf("no warp= line in %q", body)
 }
 
-func waitRemoteHandshake(t *testing.T, c tunnel.Conn) {
-	t.Helper()
-	deadline := time.Now().Add(25 * time.Second)
+// remoteHandshake triggers traffic until the tunnel has a handshake.
+func remoteHandshake(c tunnel.Conn, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if !c.Snapshot().LastHandshake.IsZero() {
-			return
+			return true
 		}
 		d := net.Dialer{Timeout: 500 * time.Millisecond}
 		if cn, err := d.Dial("tcp", "1.1.1.1:80"); err == nil {
@@ -140,7 +140,29 @@ func waitRemoteHandshake(t *testing.T, c tunnel.Conn) {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	t.Fatal("no handshake with the remote server")
+	return false
+}
+
+// startRemote starts a tunnel to WARP. A fresh WARP registration is
+// sometimes not active yet on the server it lands on (no reply to the
+// handshake at all), so one more registration is tried before failing.
+func startRemote(t *testing.T, parsed *config.Parsed, start func(*config.Parsed) (tunnel.Conn, error)) tunnel.Conn {
+	t.Helper()
+	for try := 0; ; try++ {
+		c, err := start(parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if remoteHandshake(c, 20*time.Second) {
+			return c
+		}
+		c.Close()
+		if try == 1 {
+			t.Fatal("no handshake with the remote server")
+		}
+		t.Log("no handshake; trying a new WARP registration")
+		parsed = warpConfig(t)
+	}
 }
 
 func remoteE2E(t *testing.T) *config.Parsed {
@@ -159,14 +181,13 @@ func TestE2ERemoteFullTunnel(t *testing.T) {
 			settings.Split = store.SplitTunnel{Mode: store.SplitOff}
 			settings.KillSwitch = kill
 			req := &tunnel.Request{ProfileID: "warp", Name: "warp", Parsed: parsed, Settings: settings, Logf: t.Logf}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			ft, err := StartFullTunnel(ctx, req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			ft := startRemote(t, parsed, func(p *config.Parsed) (tunnel.Conn, error) {
+				req.Parsed = p
+				return StartFullTunnel(ctx, req)
+			})
 			defer ft.Close()
-			waitRemoteHandshake(t, ft)
 			if w, err := warpTrace(t, 20*time.Second); err != nil || w != "on" {
 				t.Fatalf("through the full tunnel: warp=%q %v", w, err)
 			}
@@ -187,14 +208,16 @@ func TestE2ERemoteSplitTunnel(t *testing.T) {
 	if !req.NeedsSplitEngine() {
 		t.Fatal("defaults should use the split engine")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	st, err := StartSplitTunnel(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var st *SplitTunnel
+	startRemote(t, parsed, func(p *config.Parsed) (tunnel.Conn, error) {
+		req.Parsed = p
+		var err error
+		st, err = StartSplitTunnel(ctx, req)
+		return st, err
+	})
 	defer st.Close()
-	waitRemoteHandshake(t, st)
 	if w, err := warpTrace(t, 20*time.Second); err != nil || w != "on" {
 		t.Fatalf("all programs through the VPN: warp=%q %v", w, err)
 	}

@@ -81,7 +81,12 @@ func cleanupStaleAddresses(family winipcfg.AddressFamily, addrs []netip.Prefix) 
 	}
 }
 
-// Configure applies spec to one address family of the interface.
+// Configure applies spec to one address family of the interface. It
+// follows wireguard-windows: routes before addresses, so the routes that
+// Windows adds for the addresses themselves (the address's own host
+// route, broadcast, multicast) are left alone. Duplicate address
+// detection is turned off before the addresses exist, so they are usable
+// at once.
 func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) error {
 	var addrs []netip.Prefix
 	for _, a := range spec.Addresses {
@@ -89,13 +94,24 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 			addrs = append(addrs, a)
 		}
 	}
-	err := luid.SetIPAddressesForFamily(family, addrs)
-	if errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
-		cleanupStaleAddresses(family, addrs)
-		err = luid.SetIPAddressesForFamily(family, addrs)
-	}
+
+	ipif, err := luid.IPInterface(family)
 	if err != nil {
-		return fmt.Errorf("setting addresses: %w", err)
+		return fmt.Errorf("reading the interface: %w", err)
+	}
+	ipif.RouterDiscoveryBehavior = winipcfg.RouterDiscoveryDisabled
+	ipif.DadTransmits = 0
+	ipif.ManagedAddressConfigurationSupported = false
+	ipif.OtherStatefulConfigurationSupported = false
+	if spec.MTU > 0 {
+		ipif.NLMTU = uint32(spec.MTU)
+	}
+	if spec.LowestMetric {
+		ipif.UseAutomaticMetric = false
+		ipif.Metric = 0
+	}
+	if err := ipif.Set(); err != nil {
+		return fmt.Errorf("setting the interface metric and MTU: %w", err)
 	}
 
 	seen := map[netip.Prefix]bool{}
@@ -119,24 +135,16 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 		return err
 	}
 
-	ipif, err := luid.IPInterface(family)
+	err = luid.SetIPAddressesForFamily(family, addrs)
+	if errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
+		cleanupStaleAddresses(family, addrs)
+		err = luid.SetIPAddressesForFamily(family, addrs)
+	}
 	if err != nil {
-		return fmt.Errorf("reading the interface: %w", err)
+		return fmt.Errorf("setting addresses: %w", err)
 	}
-	if spec.MTU > 0 {
-		ipif.NLMTU = uint32(spec.MTU)
-	}
-	if spec.LowestMetric {
-		ipif.UseAutomaticMetric = false
-		ipif.Metric = 0
-	}
-	if family == windows.AF_INET6 {
-		ipif.DadTransmits = 0
-		ipif.RouterDiscoveryBehavior = winipcfg.RouterDiscoveryDisabled
-	}
-	if err := ipif.Set(); err != nil {
-		return fmt.Errorf("setting the interface metric and MTU: %w", err)
-	}
+	waitAddresses(luid, family, len(addrs), 3*time.Second)
+
 	var dns []netip.Addr
 	for _, d := range spec.DNS {
 		if familyOf(d) == family {
@@ -147,6 +155,29 @@ func Configure(family winipcfg.AddressFamily, luid winipcfg.LUID, spec *Spec) er
 		return fmt.Errorf("setting DNS: %w", err)
 	}
 	return nil
+}
+
+// waitAddresses waits until Windows accepts the interface's addresses
+// (an address still being checked cannot send or receive yet).
+func waitAddresses(luid winipcfg.LUID, family winipcfg.AddressFamily, want int, timeout time.Duration) {
+	if want == 0 {
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		ready := 0
+		if rows, err := winipcfg.GetUnicastIPAddressTable(family); err == nil {
+			for i := range rows {
+				if rows[i].InterfaceLUID == luid && rows[i].DadState == winipcfg.DadStatePreferred {
+					ready++
+				}
+			}
+		}
+		if ready >= want || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // setRoutes replaces the interface's routes of one family. Unlike

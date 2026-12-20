@@ -497,15 +497,42 @@ func (m *Manager) monitor(ctx context.Context, sess int, req *Request, conn Conn
 	}
 }
 
+// The public IP lookup is tried this many times after connecting.
+var (
+	lookupTries      = 3
+	lookupRetryDelay = 3 * time.Second
+)
+
 func (m *Manager) lookupIP(ctx context.Context, sess int, conn Conn) {
 	if m.IPInfo == nil {
 		return
 	}
-	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	ip, country, lat, err := m.IPInfo(cctx, conn)
+	// Right after connecting, DNS on the new route may not answer yet: a
+	// few tries keep the screen from showing no public IP.
+	var (
+		ip, country string
+		lat         time.Duration
+		err         error
+	)
+	for try := 0; try < lookupTries; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(lookupRetryDelay):
+			}
+		}
+		cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		ip, country, lat, err = m.IPInfo(cctx, conn)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
-		m.logf("public IP lookup failed: %v", err)
+		if ctx.Err() == nil {
+			m.logf("public IP lookup failed: %v", err)
+		}
 		return
 	}
 	m.setStatus(sess, func(s *Status) {

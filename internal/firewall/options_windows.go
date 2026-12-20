@@ -149,7 +149,7 @@ func Disable() { DisableFirewall() }
 func Enabled() bool { return wfpSession != 0 }
 
 func appIDFromPath(path string) (*wtFwpByteBlob, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +158,22 @@ func appIDFromPath(path string) (*wtFwpByteBlob, error) {
 		return nil, err
 	}
 	return appID, nil
+}
+
+// longPath expands 8.3 short names (C:\PROGRA~1\...): Windows matches
+// a connection's program by its long path, so an app ID made from the
+// short form would never match.
+func longPath(path string) string {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return path
+	}
+	return windows.UTF16ToString(buf[:n])
 }
 
 var allLayers = []struct {
