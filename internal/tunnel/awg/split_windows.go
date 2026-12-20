@@ -42,6 +42,8 @@ type SplitTunnel struct {
 	luid    winipcfg.LUID
 	luidA   atomic.Uint64 // luid for the route watcher goroutine
 	engine  *split.Engine
+	direct  split.Dialer
+	diag    *diag
 	watch   *winnet.DefaultRouteWatcher
 	logf    func(string, ...any)
 
@@ -219,12 +221,13 @@ func (t *SplitTunnel) startCapture(req *tunnel.Request, vpnDialer split.Dialer, 
 		}
 	}
 
+	t.direct = winnet.InterfaceDialer{Index: t.physIndex.Load}
 	t.engine, err = split.Start(split.Options{
 		Device:  nt,
 		MTU:     mtu,
 		DNSAddr: CaptureDNS,
 		VPN:     vpnDialer,
-		Direct:  winnet.InterfaceDialer{Index: t.physIndex.Load},
+		Direct:  t.direct,
 		Owner:   split.NewWindowsOwner(),
 		Rules:   RulesFor(req),
 		DNS:     split.DNSConfig{VPN: vpnDNS, Direct: directDNS},
@@ -233,10 +236,12 @@ func (t *SplitTunnel) startCapture(req *tunnel.Request, vpnDialer split.Dialer, 
 	if err != nil {
 		return tunnel.Errorf(tunnel.CodeTunnelFailed, "starting the split engine failed: %v", err)
 	}
+	t.diag = startDiag(logf, func(ctx context.Context, logf func(string, ...any)) { t.report(ctx, logf, vpnDialer) })
 	return nil
 }
 
 func (t *SplitTunnel) teardown() {
+	t.diag.stop()
 	if t.engine != nil {
 		t.engine.Close()
 	}

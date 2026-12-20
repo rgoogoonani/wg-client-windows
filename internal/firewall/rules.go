@@ -2,7 +2,9 @@
 
 /* SPDX-License-Identifier: MIT
  *
- * Copyright (C) 2019-2021 WireGuard LLC. All Rights Reserved.
+ * Copyright (C) 2019-2026 WireGuard LLC. All Rights Reserved.
+ * Copied from wireguard-windows v1.1.1 (keeps condition values alive
+ * until the filters are added).
  */
 
 package firewall
@@ -10,7 +12,7 @@ package firewall
 import (
 	"encoding/binary"
 	"errors"
-	"net"
+	"net/netip"
 	"runtime"
 	"unsafe"
 
@@ -122,6 +124,7 @@ func permitTunInterface(session uintptr, baseObjects *baseObjects, weight uint8,
 		}
 	}
 
+	runtime.KeepAlive(ifLUID)
 	return nil
 }
 
@@ -155,12 +158,13 @@ func permitWireGuardService(session uintptr, baseObjects *baseObjects, weight ui
 		return wrapErr(err)
 	}
 
+	sdBlob := wtFwpByteBlob{sd.Length(), (*byte)(unsafe.Pointer(sd))}
 	conditions[1] = wtFwpmFilterCondition0{
 		fieldKey:  cFWPM_CONDITION_ALE_USER_ID,
 		matchType: cFWP_MATCH_EQUAL,
 		conditionValue: wtFwpConditionValue0{
 			_type: cFWP_SECURITY_DESCRIPTOR_TYPE,
-			value: uintptr(unsafe.Pointer(&wtFwpByteBlob{sd.Length(), (*byte)(unsafe.Pointer(sd))})),
+			value: uintptr(unsafe.Pointer(&sdBlob)),
 		},
 	}
 
@@ -253,6 +257,8 @@ func permitWireGuardService(session uintptr, baseObjects *baseObjects, weight ui
 		}
 	}
 
+	runtime.KeepAlive(sdBlob)
+	runtime.KeepAlive(sd)
 	return nil
 }
 
@@ -582,7 +588,6 @@ func permitDHCPIPv6(session uintptr, baseObjects *baseObjects, weight uint8) err
 }
 
 func permitNdp(session uintptr, baseObjects *baseObjects, weight uint8) error {
-
 	/* TODO: actually handle the hop limit somehow! The rules should vaguely be:
 	 *  - icmpv6 133: must be outgoing, dst must be FF02::2/128, hop limit must be 255
 	 *  - icmpv6 134: must be incoming, src must be FE80::/10, hop limit must be 255
@@ -823,18 +828,6 @@ func permitNdp(session uintptr, baseObjects *baseObjects, weight uint8) error {
 }
 
 func permitHyperV(session uintptr, baseObjects *baseObjects, weight uint8) error {
-	//
-	// Only applicable on Win8+.
-	//
-	{
-		major, minor, _ := windows.RtlGetNtVersionNumbers()
-		win8plus := major > 6 || (major == 6 && minor >= 3)
-
-		if !win8plus {
-			return nil
-		}
-	}
-
 	condition := wtFwpmFilterCondition0{
 		fieldKey:  cFWPM_CONDITION_L2_FLAGS,
 		matchType: cFWP_MATCH_EQUAL,
@@ -985,7 +978,7 @@ func blockAll(session uintptr, baseObjects *baseObjects, weight uint8) error {
 }
 
 // Block all DNS traffic except towards specified DNS servers.
-func blockDNS(except []net.IP, session uintptr, baseObjects *baseObjects, weightAllow uint8, weightDeny uint8) error {
+func blockDNS(except []netip.Addr, session uintptr, baseObjects *baseObjects, weightAllow, weightDeny uint8) error {
 	if weightDeny >= weightAllow {
 		return errors.New("The allow weight must be greater than the deny weight")
 	}
@@ -1106,8 +1099,7 @@ func blockDNS(except []net.IP, session uintptr, baseObjects *baseObjects, weight
 	allowConditionsV4 := make([]wtFwpmFilterCondition0, 0, len(denyConditions)+len(except))
 	allowConditionsV4 = append(allowConditionsV4, denyConditions...)
 	for _, ip := range except {
-		ip4 := ip.To4()
-		if ip4 == nil {
+		if !ip.Is4() {
 			continue
 		}
 		allowConditionsV4 = append(allowConditionsV4, wtFwpmFilterCondition0{
@@ -1115,7 +1107,7 @@ func blockDNS(except []net.IP, session uintptr, baseObjects *baseObjects, weight
 			matchType: cFWP_MATCH_EQUAL,
 			conditionValue: wtFwpConditionValue0{
 				_type: cFWP_UINT32,
-				value: uintptr(binary.BigEndian.Uint32(ip4)),
+				value: uintptr(binary.BigEndian.Uint32(ip.AsSlice())),
 			},
 		})
 	}
@@ -1124,11 +1116,10 @@ func blockDNS(except []net.IP, session uintptr, baseObjects *baseObjects, weight
 	allowConditionsV6 := make([]wtFwpmFilterCondition0, 0, len(denyConditions)+len(except))
 	allowConditionsV6 = append(allowConditionsV6, denyConditions...)
 	for _, ip := range except {
-		if ip.To4() != nil {
+		if !ip.Is6() {
 			continue
 		}
-		var address wtFwpByteArray16
-		copy(address.byteArray16[:], ip)
+		address := wtFwpByteArray16{byteArray16: ip.As16()}
 		allowConditionsV6 = append(allowConditionsV6, wtFwpmFilterCondition0{
 			fieldKey:  cFWPM_CONDITION_IP_REMOTE_ADDRESS,
 			matchType: cFWP_MATCH_EQUAL,

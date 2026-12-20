@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -40,6 +41,8 @@ type FullTunnel struct {
 	logf func(string, ...any)
 
 	watch4, watch6 *winnet.DefaultRouteWatcher
+	boundIdx       atomic.Uint32 // physical interface of the encrypted IPv4 socket
+	diag           *diag
 
 	mu       sync.Mutex
 	resolved map[int]netip.AddrPort
@@ -158,6 +161,7 @@ func StartFullTunnel(ctx context.Context, req *tunnel.Request) (*FullTunnel, err
 	}()
 	ok = true
 	logf("tunnel %q is up (%s, mtu %d, full=%v)", req.Name, cfg.Protocol(), eff.MTU, eff.FullV4)
+	t.diag = startDiag(logf, t.report)
 	return t, nil
 }
 
@@ -169,6 +173,9 @@ func (t *FullTunnel) rebind(b conn.BindSocketToInterface, family winipcfg.Addres
 	blackhole := idx == 0 && (t.eff.FullV4 || t.eff.FullV6)
 	if family == windows.AF_INET {
 		err = b.BindSocketToInterface4(idx, blackhole)
+		if err == nil && t.boundIdx.Swap(idx) != idx {
+			t.logf("encrypted traffic leaves through interface #%d", idx)
+		}
 	} else {
 		err = b.BindSocketToInterface6(idx, blackhole)
 	}
@@ -178,6 +185,7 @@ func (t *FullTunnel) rebind(b conn.BindSocketToInterface, family winipcfg.Addres
 }
 
 func (t *FullTunnel) teardown() {
+	t.diag.stop()
 	if t.watch4 != nil {
 		t.watch4.Close()
 	}

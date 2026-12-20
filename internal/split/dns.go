@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -118,9 +119,11 @@ func (d *dnsProxy) answer(q []byte, tcp bool) []byte {
 	if direct {
 		servers, dialer = d.cfg.Direct, d.e.opts.Direct
 	}
+	var lastErr error
 	for _, s := range servers {
 		resp, err := exchange(dialer, s, q, tcp)
 		if err != nil {
+			lastErr = fmt.Errorf("%s: %w", s, err)
 			continue
 		}
 		if direct {
@@ -128,6 +131,11 @@ func (d *dnsProxy) answer(q []byte, tcp bool) []byte {
 		}
 		return resp
 	}
+	via := "vpn"
+	if direct {
+		via = "direct"
+	}
+	d.e.logErr("split: DNS for %s via %s failed: %v", question.Name.String(), via, lastErr)
 	return servfail(h, question)
 }
 

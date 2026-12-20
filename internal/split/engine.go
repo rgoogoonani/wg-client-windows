@@ -66,6 +66,7 @@ type Engine struct {
 	apps map[string]*appCounter
 
 	flows  atomic.Int64
+	errLog errLimiter
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	closed atomic.Bool
@@ -273,6 +274,7 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 		out, err := e.dialer(route).DialContext(ctx, "tcp", dst.String())
 		cancel()
 		if err != nil {
+			e.logErr("split: %s: tcp %s via %s failed: %v", appName(app, known), dst, route, err)
 			r.Complete(true)
 			return
 		}
@@ -349,6 +351,7 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 		out, err := e.dialer(route).DialContext(ctx, "udp", dst.String())
 		cancel()
 		if err != nil {
+			e.logErr("split: %s: udp %s via %s failed: %v", appName(app, known), dst, route, err)
 			in.Close()
 			return
 		}
@@ -395,6 +398,52 @@ func relayUDP(in, out net.Conn, c *appCounter) {
 	}
 	go pump(in, out, tx)
 	pump(out, in, rx)
+}
+
+func appName(app App, known bool) string {
+	if !known || app.Name == "" {
+		return "unknown program"
+	}
+	return app.Name
+}
+
+// errLimiter keeps the log readable when every connection fails: a few
+// messages, then a count once a minute.
+type errLimiter struct {
+	mu      sync.Mutex
+	window  time.Time
+	n       int
+	dropped int
+}
+
+const errsPerMinute = 6
+
+func (l *errLimiter) allow(now time.Time) (ok bool, dropped int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now.Sub(l.window) > time.Minute {
+		dropped = l.dropped
+		l.window, l.n, l.dropped = now, 0, 0
+	}
+	if l.n >= errsPerMinute {
+		l.dropped++
+		return false, dropped
+	}
+	l.n++
+	return true, dropped
+}
+
+func (e *Engine) logErr(format string, args ...any) {
+	if e.closed.Load() {
+		return
+	}
+	ok, dropped := e.errLog.allow(time.Now())
+	if dropped > 0 {
+		e.opts.Logf("split: %d more errors in the last minute", dropped)
+	}
+	if ok {
+		e.opts.Logf(format, args...)
+	}
 }
 
 type noOwner struct{}

@@ -10,8 +10,8 @@ package firewall
 
 import (
 	"errors"
-	"net"
 	"net/netip"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -77,9 +77,9 @@ func Enable(o Options) error {
 			}
 		}
 		if o.RestrictDNS {
-			var ips []net.IP
+			var ips []netip.Addr
 			for _, a := range o.DNSServers {
-				ips = append(ips, net.IP(a.Unmap().AsSlice()))
+				ips = append(ips, a.Unmap())
 			}
 			if err := blockDNS(ips, session, bo, 15, 14); err != nil {
 				return wrapErr(err)
@@ -287,7 +287,11 @@ func permitLAN(session uintptr, bo *baseObjects, weight uint8) error {
 	if err := add(cFWPM_LAYER_ALE_AUTH_CONNECT_V6, "outbound IPv6", conds6); err != nil {
 		return err
 	}
-	return add(cFWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, "inbound IPv6", conds6)
+	err := add(cFWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, "inbound IPv6", conds6)
+	// The conditions point at these values only through uintptr.
+	runtime.KeepAlive(v4)
+	runtime.KeepAlive(v6)
+	return err
 }
 
 // blockIPv6 blocks all IPv6 traffic not permitted by a higher weight rule.
