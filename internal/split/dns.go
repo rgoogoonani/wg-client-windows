@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
 )
 
 // DNSConfig configures the resolver of the capture adapter.
@@ -136,6 +138,16 @@ func (d *dnsProxy) answer(q []byte, tcp bool) []byte {
 		via = "direct"
 	}
 	d.e.logErr("split: DNS for %s via %s failed: %v", question.Name.String(), via, lastErr)
+	// Only some programs use the VPN: when it cannot answer, the rest of
+	// the computer still needs names, so ask directly rather than cut
+	// every program off.
+	if !direct && d.e.rules.Load().Mode == store.SplitInclude {
+		for _, s := range d.cfg.Direct {
+			if resp, err := exchange(d.e.opts.Direct, s, q, tcp); err == nil {
+				return resp
+			}
+		}
+	}
 	return servfail(h, question)
 }
 
