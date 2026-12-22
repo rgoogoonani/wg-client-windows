@@ -17,8 +17,9 @@ Run these from the repository root:
 | Finding what a task touches | `graphify query "<question>"` |
 | Looking up one symbol or file | `graphify def NAME`, `graphify callers NAME`, `graphify callees NAME`, `graphify importers FILE`, `graphify outline FILE` |
 | Tracing how two things connect | `graphify path "A" "B"` |
-| Checking whether the graph is current | Compare "Built from commit" in `graphify-out/GRAPH_REPORT.md` with `git rev-parse HEAD` |
+| Checking whether the graph is current | `graphify update .`; it is current if this prints "Rebuilt" or "No code-graph topology changes detected" |
 
 - `graphify-out/` is not committed, so a fresh clone has no graph. Building one takes a few seconds and needs no API key.
+- The commit named in `graphify-out/GRAPH_REPORT.md` can be older than `HEAD` in a current graph, because an update that finds no code changes leaves the report as it was.
 - The graph covers code only. Read Markdown files and images directly.
 - Put the first rule in the prompt of any subagent that explores the code.
