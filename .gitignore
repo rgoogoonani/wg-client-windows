@@ -11,3 +11,5 @@
 *.out
 /.task/
 /tmp/
+# Graphify knowledge graph, rebuilt locally (see AGENTS.md)
+/graphify-out/
