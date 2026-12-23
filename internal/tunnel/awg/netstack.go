@@ -163,7 +163,8 @@ func (t *NetTunnel) Stats() DeviceStats {
 // Snapshot implements tunnel.Conn.
 func (t *NetTunnel) Snapshot() tunnel.Snapshot {
 	s := t.Stats()
-	snap := tunnel.Snapshot{Rx: s.Rx, Tx: s.Tx, LastHandshake: s.LastHandshake}
+	full4, full6 := t.cfg.HasDefaultRoute()
+	snap := tunnel.Snapshot{Rx: s.Rx, Tx: s.Tx, LastHandshake: s.LastHandshake, Full: full4 || full6}
 	if len(t.cfg.Interface.Addresses) > 0 {
 		snap.LocalIP = t.cfg.Interface.Addresses[0].Addr().String()
 	}

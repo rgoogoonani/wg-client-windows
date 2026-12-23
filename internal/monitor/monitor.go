@@ -265,6 +265,7 @@ func (h *hop) sample(ctx context.Context) {
 		h.mu.Lock()
 		h.method = m
 		if m == nil {
+			h.push(-1)
 			h.fails++
 			if h.fails >= 2 {
 				h.status = StatusUnreachable

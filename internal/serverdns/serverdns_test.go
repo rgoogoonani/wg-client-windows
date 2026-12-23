@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -58,16 +59,14 @@ func dnsServer(t *testing.T, ip string) netip.AddrPort {
 	return pc.LocalAddr().(*net.UDPAddr).AddrPort()
 }
 
-func noDoH(t *testing.T) {
-	old := DoHServers
-	DoHServers = nil
-	t.Cleanup(func() { DoHServers = old })
-}
+// noDoH leaves DNS-over-HTTPS out of a test.
+var noDoH = []string{}
 
-func quick(t *testing.T) {
-	a, b, c := systemHeadStart, dohHeadStart, lookupTimeout
+// Lookups a test has finished with may still be running in the background,
+// so the knobs are set once for the whole package.
+func TestMain(m *testing.M) {
 	systemHeadStart, dohHeadStart, lookupTimeout = 30*time.Millisecond, 30*time.Millisecond, 3*time.Second
-	t.Cleanup(func() { systemHeadStart, dohHeadStart, lookupTimeout = a, b, c })
+	os.Exit(m.Run())
 }
 
 func TestLookupLiteral(t *testing.T) {
@@ -80,8 +79,7 @@ func TestLookupLiteral(t *testing.T) {
 }
 
 func TestLookupSystemFirst(t *testing.T) {
-	noDoH(t)
-	r := &Resolver{System: func(context.Context, string) ([]netip.Addr, error) {
+	r := &Resolver{DoH: noDoH, System: func(context.Context, string) ([]netip.Addr, error) {
 		return addrs("2001:db8::5", "192.0.2.5"), nil
 	}}
 	got, err := r.Lookup(context.Background(), "vpn.example")
@@ -93,11 +91,10 @@ func TestLookupSystemFirst(t *testing.T) {
 // While a dead tunnel owns the system's DNS, its queries hang: the server's
 // name must still be found, over the physical network.
 func TestLookupWhileSystemHangs(t *testing.T) {
-	quick(t)
-	noDoH(t)
 	srv := dnsServer(t, "192.0.2.9")
 	dialed := make(chan string, 10)
 	r := &Resolver{
+		DoH:    noDoH,
 		System: func(ctx context.Context, _ string) ([]netip.Addr, error) { <-ctx.Done(); return nil, ctx.Err() },
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			dialed <- addr
@@ -119,7 +116,6 @@ func TestLookupWhileSystemHangs(t *testing.T) {
 }
 
 func TestLookupHijackedAnswerUsesDoH(t *testing.T) {
-	quick(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("name") != "vpn.example" {
 			t.Errorf("query %s", r.URL)
@@ -127,10 +123,7 @@ func TestLookupHijackedAnswerUsesDoH(t *testing.T) {
 		_, _ = w.Write([]byte(`{"Answer":[{"type":5,"data":"x."},{"type":1,"data":"192.0.2.44"}]}`))
 	}))
 	defer srv.Close()
-	old := DoHServers
-	DoHServers = []string{srv.URL}
-	defer func() { DoHServers = old }()
-	r := &Resolver{System: func(context.Context, string) ([]netip.Addr, error) { return addrs("10.10.34.35"), nil }}
+	r := &Resolver{DoH: []string{srv.URL}, System: func(context.Context, string) ([]netip.Addr, error) { return addrs("10.10.34.35"), nil }}
 	got, err := r.Lookup(context.Background(), "vpn.example")
 	if err != nil || len(got) != 1 || got[0] != netip.MustParseAddr("192.0.2.44") {
 		t.Fatalf("%v %v", got, err)
@@ -138,10 +131,8 @@ func TestLookupHijackedAnswerUsesDoH(t *testing.T) {
 }
 
 func TestLookupKeepsLastAddresses(t *testing.T) {
-	quick(t)
-	noDoH(t)
 	fail := false
-	r := &Resolver{System: func(context.Context, string) ([]netip.Addr, error) {
+	r := &Resolver{DoH: noDoH, System: func(context.Context, string) ([]netip.Addr, error) {
 		if fail {
 			return nil, errors.New("no network")
 		}

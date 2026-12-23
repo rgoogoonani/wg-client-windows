@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"golang.org/x/crypto/curve25519"
+	"golang.org/x/sys/windows"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
+	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
 
 // The local test server shares the machine with the client, so its
@@ -156,6 +158,9 @@ func startRemote(t *testing.T, parsed *config.Parsed, start func(*config.Parsed)
 		if remoteHandshake(c, 20*time.Second) {
 			return c
 		}
+		// Tells a server that stays silent from a firewall that blocks us.
+		idx, _, _ := winnet.DefaultInterface(windows.AF_INET)
+		t.Logf("no handshake: %+v; this program's own UDP to 1.1.1.1 past the tunnel: %v", c.Snapshot(), ownUDP(idx))
 		c.Close()
 		if try == 1 {
 			t.Fatal("no handshake with the remote server")
@@ -163,6 +168,24 @@ func startRemote(t *testing.T, parsed *config.Parsed, start func(*config.Parsed)
 		t.Log("no handshake; trying a new WARP registration")
 		parsed = warpConfig(t)
 	}
+}
+
+// ownUDP asks 1.1.1.1 for a name over the physical network, like the
+// tunnel sends its packets.
+func ownUDP(index uint32) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	c, err := (winnet.InterfaceDialer{Index: func() uint32 { return index }}).DialContext(ctx, "udp", "1.1.1.1:53")
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := c.Write([]byte("\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01")); err != nil {
+		return err
+	}
+	_, err = c.Read(make([]byte, 512))
+	return err
 }
 
 func remoteE2E(t *testing.T) *config.Parsed {

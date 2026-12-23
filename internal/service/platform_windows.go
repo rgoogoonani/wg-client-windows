@@ -4,6 +4,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"syscall"
 
@@ -21,6 +22,24 @@ func defaultGateway() (netip.Addr, error) {
 		err = errors.New("this connection has no router") // PPPoE, mobile
 	}
 	return gw, err
+}
+
+// networkAvailable reports whether the computer has a network: a default
+// route other than a VPN's.
+func networkAvailable() bool {
+	if _, _, _, err := winnet.DefaultGateway4(); err == nil {
+		return true
+	}
+	index, _, err := winnet.DefaultInterface(windows.AF_INET6)
+	return err == nil && index != 0
+}
+
+func physicalNetwork() string {
+	gw, local, index, err := winnet.DefaultGateway4()
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprint(gw, local, index)
 }
 
 // bypassProber measures over the physical network even while a full tunnel

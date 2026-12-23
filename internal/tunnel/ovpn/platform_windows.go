@@ -116,6 +116,8 @@ var (
 	jobOnce   sync.Once
 	jobHandle windows.Handle
 	jobErr    error
+	// Passed by address as a plain number, so not on a stack (which moves).
+	jobInfo windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 )
 
 // killWithService puts the process in a job that Windows closes when the
@@ -127,10 +129,9 @@ func killWithService(pid int) error {
 		if jobErr != nil {
 			return
 		}
-		info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-		info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+		jobInfo.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 		_, jobErr = windows.SetInformationJobObject(jobHandle, windows.JobObjectExtendedLimitInformation,
-			uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+			uintptr(unsafe.Pointer(&jobInfo)), uint32(unsafe.Sizeof(jobInfo)))
 	})
 	if jobErr != nil {
 		return jobErr

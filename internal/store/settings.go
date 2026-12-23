@@ -86,6 +86,14 @@ type Settings struct {
 	Gaming Gaming `json:"gaming"`
 	// Failover connects the next best profile when the current one fails.
 	Failover bool `json:"failover"`
+	// BeforeGaming is what gaming mode replaced, to be brought back after.
+	BeforeGaming *BeforeGaming `json:"beforeGaming,omitempty"`
+}
+
+// BeforeGaming holds the settings gaming mode takes over.
+type BeforeGaming struct {
+	KillSwitch bool        `json:"killSwitch"`
+	Split      SplitTunnel `json:"split"`
 }
 
 // DefaultSettings returns the initial settings.
@@ -194,31 +202,52 @@ func OpenSettings(dir string) (*SettingsStore, error) {
 func (ss *SettingsStore) Get() Settings {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	c := ss.cur
-	c.CustomDNS = append([]string(nil), ss.cur.CustomDNS...)
-	c.Split.Apps = append([]AppRule(nil), ss.cur.Split.Apps...)
-	return c
+	return ss.cur.clone()
+}
+
+func (s Settings) clone() Settings {
+	s.CustomDNS = append([]string(nil), s.CustomDNS...)
+	s.Split.Apps = append([]AppRule(nil), s.Split.Apps...)
+	s.Gaming.Apps = append([]AppRule(nil), s.Gaming.Apps...)
+	if s.BeforeGaming != nil {
+		b := *s.BeforeGaming
+		b.Split.Apps = append([]AppRule(nil), b.Split.Apps...)
+		s.BeforeGaming = &b
+	}
+	return s
+}
+
+// Change applies fn to the settings and saves the result, as one step: two
+// changes at the same time cannot undo each other. When fn fails, nothing
+// changes.
+func (ss *SettingsStore) Change(fn func(*Settings) error) (old, cur Settings, err error) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	old = ss.cur.clone()
+	s := ss.cur.clone()
+	if err := fn(&s); err != nil {
+		return old, old, err
+	}
+	s.Normalize()
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return old, old, err
+	}
+	if err := WriteFileAtomic(ss.path, b, 0o600); err != nil {
+		return old, old, err
+	}
+	ss.cur = s
+	return old, s.clone(), nil
 }
 
 // Set replaces the settings.
 func (ss *SettingsStore) Set(s Settings) (Settings, error) {
-	s.Normalize()
-	b, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return Settings{}, err
-	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	if err := WriteFileAtomic(ss.path, b, 0o600); err != nil {
-		return Settings{}, err
-	}
-	ss.cur = s
-	return s, nil
+	_, cur, err := ss.Change(func(p *Settings) error { *p = s.clone(); return nil })
+	return cur, err
 }
 
-// Update applies fn to a copy of the settings and saves the result.
+// Update is Change for changes that cannot fail.
 func (ss *SettingsStore) Update(fn func(*Settings)) (Settings, error) {
-	s := ss.Get()
-	fn(&s)
-	return ss.Set(s)
+	_, cur, err := ss.Change(func(p *Settings) error { fn(p); return nil })
+	return cur, err
 }

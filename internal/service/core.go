@@ -42,8 +42,14 @@ type Options struct {
 	Gateway func() (netip.Addr, error)
 	// Bypass overrides the prober used for measurements outside the VPN.
 	Bypass func() gameping.Prober
-	// HTTPClient is used for list downloads (default: a 20 s client).
+	// HTTPClient is used for downloads (default: one that prefers the VPN).
 	HTTPClient *http.Client
+	// Guard keeps the internet closed for the kill switch while there is
+	// no tunnel (see tunnel.Manager).
+	Guard func(on bool, s store.Settings) error
+	// Online reports whether the computer has a network (default: it asks
+	// the operating system; always true outside Windows).
+	Online func() bool
 	// ProbeOVPN starts an OpenVPN profile for measurements only, next to
 	// whatever is connected (nil: OpenVPN profiles are measured only
 	// while connected). The connection is up once Snapshot().Up is set.
@@ -62,8 +68,11 @@ type Core struct {
 
 	methods map[string]handler
 
-	probeMu     sync.Mutex
-	probeCancel context.CancelFunc
+	// settingsMu keeps settings and what follows from them in order.
+	settingsMu sync.Mutex
+
+	probes job // "test all"
+	auto   job // smart connect or failover
 	// ovpnProbes limits OpenVPN test connections (each needs an adapter).
 	ovpnProbes chan struct{}
 	subs       *subscriptionUpdater
@@ -72,6 +81,16 @@ type Core struct {
 	quality    qualityCache
 	fail       failoverState
 	stopLoops  chan struct{}
+	tasks      sync.WaitGroup // see background
+}
+
+// background runs a task that Stop waits for.
+func (c *Core) background(fn func()) {
+	c.tasks.Add(1)
+	go func() {
+		defer c.tasks.Done()
+		fn()
+	}()
 }
 
 // New opens the data directory and prepares the service.
@@ -89,6 +108,9 @@ func New(opts Options) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening statistics: %w", err)
 	}
+	if opts.Online == nil {
+		opts.Online = networkAvailable
+	}
 	c := &Core{Store: st, Settings: ss, Stats: rec, Bus: NewBus(), Log: logger, opts: opts, ovpnProbes: make(chan struct{}, OVPNProbeSlots)}
 	ipinfo := opts.IPInfo
 	if ipinfo == nil {
@@ -101,6 +123,8 @@ func New(opts Options) (*Core, error) {
 		Driver:   opts.Driver,
 		Logf:     logger.Logf,
 		IPInfo:   ipinfo,
+		Guard:    opts.Guard,
+		Online:   opts.Online,
 		OnStatus: func(s tunnel.Status) { c.Bus.Publish("status", s) },
 		OnNotify: func(kind string, data map[string]any) {
 			s := c.Settings.Get()
@@ -114,7 +138,10 @@ func New(opts Options) (*Core, error) {
 			c.Bus.Publish("notify", map[string]any{"kind": kind, "data": data})
 		},
 	}
-	c.games = newGameState(opts.DataDir, opts.HTTPClient)
+	if c.opts.HTTPClient == nil {
+		c.opts.HTTPClient = c.newHTTPClient()
+	}
+	c.games = newGameState(opts.DataDir, c.opts.HTTPClient)
 	c.registerMethods()
 	c.registerGameMethods()
 	c.registerMonitorMethods()
@@ -131,13 +158,13 @@ func (c *Core) Start() {
 	c.loadIranList()
 	c.Manager.Start()
 	c.subs.start()
+	c.background(func() { c.failoverWatch(c.stopLoops) })
 	go c.refreshGamesLoop(c.stopLoops)
-	go c.failoverWatch(c.stopLoops)
 	s := c.Settings.Get()
 	if s.AutoConnect && s.LastProfileID != "" {
 		if _, err := c.Store.Get(s.LastProfileID); err == nil {
 			c.Log.Logf("auto-connecting to the last used profile")
-			if err := c.Manager.Connect(s.LastProfileID); err != nil {
+			if err := c.Manager.AutoConnect(s.LastProfileID); err != nil {
 				c.Log.Logf("auto-connect failed: %v", err)
 			}
 		}
@@ -147,19 +174,20 @@ func (c *Core) Start() {
 // Stop disconnects and saves everything.
 func (c *Core) Stop() {
 	close(c.stopLoops)
-	c.stopMonitor(true)
-	c.games.mu.Lock()
-	if c.games.cancel != nil {
-		c.games.cancel()
-	}
-	c.games.mu.Unlock()
+	// Windows may not wait for a slow tunnel when it shuts down: save first.
+	_ = c.Stats.Flush()
+	c.auto.stop()
+	c.probes.stop()
+	c.games.job.stop()
 	c.subs.stop()
-	c.probeMu.Lock()
-	if c.probeCancel != nil {
-		c.probeCancel()
-	}
-	c.probeMu.Unlock()
+	c.stopMonitor(true)
 	c.Manager.Close()
+	done := make(chan struct{})
+	go func() { c.tasks.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+	}
 	_ = c.Stats.Flush()
 	c.Log.Logf("service stopped")
 	c.Log.Close()
@@ -176,11 +204,53 @@ func usesSplit(s store.Settings) bool {
 	return s.Split.Mode == store.SplitInclude || s.Split.Mode == store.SplitExclude || s.Split.BypassIranIPs
 }
 
+// online reports whether the computer has a network.
+func (c *Core) online() bool { return c.opts.Online() }
+
+// connect is a choice of the user: it ends smart connect and failover.
+func (c *Core) connect(id string) error {
+	c.auto.stop()
+	return c.Manager.Connect(id)
+}
+
+func (c *Core) disconnect() {
+	c.auto.stop()
+	c.Manager.Disconnect()
+}
+
+// reconnect starts the active connection again, if there is one, for a
+// change that it does not take over by itself.
+func (c *Core) reconnect(why string) {
+	session, id := c.Manager.Session(), c.Manager.ActiveProfileID()
+	if id == "" {
+		return
+	}
+	c.Log.Logf("%s; reconnecting", why)
+	if err := c.Manager.ConnectIf(session, id); err != nil && !errors.Is(err, tunnel.ErrSuperseded) {
+		c.Log.Logf("reconnect failed: %v", err)
+	}
+}
+
+// changeSettings applies fn to the settings, saves them and brings the
+// connection in line.
+func (c *Core) changeSettings(fn func(*store.Settings) error) (store.Settings, error) {
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	old, cur, err := c.Settings.Change(fn)
+	if err != nil {
+		return cur, err
+	}
+	c.Bus.Publish("settings", cur)
+	c.settingsChanged(old, cur)
+	return cur, nil
+}
+
 // settingsChanged applies routing changes to a live connection: rules of
 // the split engine are swapped in place, anything else reconnects.
 func (c *Core) settingsChanged(old, cur store.Settings) {
-	conn, id := c.Manager.ActiveConn()
-	if conn == nil {
+	c.Manager.SettingsChanged(cur)
+	id := c.Manager.ActiveProfileID()
+	if id == "" {
 		return
 	}
 	routing := func(s store.Settings) string {
@@ -188,18 +258,10 @@ func (c *Core) settingsChanged(old, cur store.Settings) {
 		return string(b)
 	}
 	splitJSON := func(s store.Settings) string { b, _ := json.Marshal(s.Split); return string(b) }
-	if routing(old) == routing(cur) {
-		if splitJSON(old) != splitJSON(cur) {
-			if r, ok := conn.(interface{ SetRules(*tunnel.Request) }); ok {
-				r.SetRules(&tunnel.Request{ProfileID: id, Settings: cur})
-				c.Log.Logf("split tunnel rules updated")
-			}
-		}
-		return
-	}
-	c.Log.Logf("routing settings changed; reconnecting")
-	if err := c.Manager.Connect(id); err != nil {
-		c.Log.Logf("reconnect failed: %v", err)
+	if routing(old) != routing(cur) {
+		c.reconnect("routing settings changed")
+	} else if splitJSON(old) != splitJSON(cur) {
+		c.Log.Logf("split tunnel rules updated")
 	}
 }
 
@@ -271,6 +333,16 @@ type ProfileView struct {
 	QuotaUsed uint64 `json:"quotaUsed,omitempty"`
 }
 
+// profileChanged follows up on a new config or login: what was measured no
+// longer counts, and a running connection takes it over.
+func (c *Core) profileChanged(id, why string) {
+	c.quality.forget(id)
+	c.Bus.Publish("profiles", nil)
+	if c.Manager.ActiveProfileID() == id {
+		c.reconnect(why)
+	}
+}
+
 func (c *Core) view(p store.Profile) ProfileView {
 	s := c.Stats.Summary(p.ID)
 	v := ProfileView{Profile: p, Today: s.Today.Total(), Month: s.Month.Total(), Total: s.Total.Total()}
@@ -310,13 +382,16 @@ func (c *Core) importResult(res importer.Result, skipDup bool) (ImportResult, er
 	if out.Skipped == nil {
 		out.Skipped = []importer.Skipped{}
 	}
+	known := map[string]bool{}
+	if skipDup {
+		known = c.Store.Texts()
+	}
 	for _, it := range res.Items {
-		if skipDup {
-			if _, dup := c.Store.FindDuplicate(it.Parsed); dup {
-				out.Duplicates++
-				continue
-			}
+		if skipDup && known[it.Parsed.Text] {
+			out.Duplicates++
+			continue
 		}
+		known[it.Parsed.Text] = true
 		p, err := c.Store.Add(it.Name, it.Parsed)
 		if err != nil {
 			out.Skipped = append(out.Skipped, importer.Skipped{Source: it.Source, Reason: err.Error()})
@@ -349,13 +424,13 @@ func (c *Core) registerMethods() {
 			return c.Manager.Status(), nil
 		}),
 		"tunnel.connect": typed(func(ctx context.Context, p idParam) (tunnel.Status, error) {
-			if err := c.Manager.Connect(p.ID); err != nil {
+			if err := c.connect(p.ID); err != nil {
 				return tunnel.Status{}, err
 			}
 			return c.Manager.Status(), nil
 		}),
 		"tunnel.disconnect": typed(func(ctx context.Context, _ empty) (tunnel.Status, error) {
-			c.Manager.Disconnect()
+			c.disconnect()
 			return c.Manager.Status(), nil
 		}),
 		"tunnel.measure": typed(func(ctx context.Context, _ empty) (tunnel.Status, error) {
@@ -445,7 +520,7 @@ func (c *Core) registerMethods() {
 			}
 			prof, err := c.Store.UpdateConfig(p.ID, parsed, true)
 			if err == nil {
-				c.Bus.Publish("profiles", nil)
+				c.profileChanged(p.ID, "the config was edited")
 			}
 			return prof, err
 		}),
@@ -466,19 +541,20 @@ func (c *Core) registerMethods() {
 		}) (empty, error) {
 			err := c.Store.SetCredentials(p.ID, p.Username, p.Password, p.KeyPassword)
 			if err == nil {
-				c.Bus.Publish("profiles", nil)
+				c.profileChanged(p.ID, "the login was changed")
 			}
 			return empty{}, err
 		}),
 		"profiles.delete": typed(func(ctx context.Context, p idsParam) (empty, error) {
 			for _, id := range p.IDs {
 				if c.Manager.ActiveProfileID() == id {
-					c.Manager.Disconnect()
+					c.disconnect()
 				}
 				if err := c.Store.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
 					return empty{}, err
 				}
 				_ = c.Stats.Delete(id)
+				c.quality.forget(id)
 			}
 			c.Bus.Publish("profiles", nil)
 			return empty{}, nil
@@ -517,25 +593,21 @@ func (c *Core) registerMethods() {
 			return c.Settings.Get(), nil
 		}),
 		"settings.set": typed(func(ctx context.Context, patch SettingsPatch) (store.Settings, error) {
-			cur := c.Settings.Get()
-			b, _ := json.Marshal(cur)
-			var m map[string]json.RawMessage
-			_ = json.Unmarshal(b, &m)
-			for k, v := range patch {
-				m[k] = v
-			}
-			b, _ = json.Marshal(m)
-			var next store.Settings
-			if err := json.Unmarshal(b, &next); err != nil {
-				return store.Settings{}, rpcErr("bad_request", "invalid settings: %v", err)
-			}
-			saved, err := c.Settings.Set(next)
-			if err != nil {
-				return store.Settings{}, err
-			}
-			c.Bus.Publish("settings", saved)
-			c.settingsChanged(cur, saved)
-			return saved, nil
+			return c.changeSettings(func(s *store.Settings) error {
+				b, _ := json.Marshal(s)
+				var m map[string]json.RawMessage
+				_ = json.Unmarshal(b, &m)
+				for k, v := range patch {
+					m[k] = v
+				}
+				b, _ = json.Marshal(m)
+				var next store.Settings
+				if err := json.Unmarshal(b, &next); err != nil {
+					return rpcErr("bad_request", "invalid settings: %v", err)
+				}
+				*s = next
+				return nil
+			})
 		}),
 		"probe.run": typed(func(ctx context.Context, p idsParam) (empty, error) {
 			ids := p.IDs
@@ -544,20 +616,13 @@ func (c *Core) registerMethods() {
 					ids = append(ids, pr.ID)
 				}
 			}
-			c.probeMu.Lock()
-			if c.probeCancel != nil {
-				c.probeCancel()
-			}
 			// OpenVPN test connections take a few seconds each.
-			pctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-			c.probeCancel = cancel
-			c.probeMu.Unlock()
-			c.Bus.Publish("probe", map[string]any{"state": "start", "ids": ids})
-			go func() {
-				defer cancel()
-				c.runProbes(pctx, ids, func(r ProbeResult) { c.Bus.Publish("probe", r) })
-				c.Bus.Publish("probe", map[string]any{"state": "done"})
-			}()
+			r := c.probes.begin("probe", 4*time.Minute+time.Duration(len(ids))*15*time.Second, nil)
+			r.report(func() { c.Bus.Publish("probe", map[string]any{"state": "start", "ids": ids}) })
+			c.background(func() {
+				c.runProbes(r.ctx, ids, func(p ProbeResult) { r.report(func() { c.Bus.Publish("probe", p) }) })
+				r.finish(func() { c.Bus.Publish("probe", map[string]any{"state": "done"}) })
+			})
 			return empty{}, nil
 		}),
 		"logs.get": typed(func(ctx context.Context, _ empty) ([]LogLine, error) {

@@ -74,7 +74,8 @@ jobs:
         env:
           WGC_E2E: "1"
         shell: bash
-        run: go test -count=1 -json -timeout 10m -run "TestE2E|TestWindowsOwner|TestDirectProber" ./internal/firewall/ ./internal/tunnel/awg/ ./internal/split/ ./internal/gameping/ | go run ./tools/ci/annotate
+        # -p 1: the packages share the computer's routes, adapters and firewall.
+        run: go test -p 1 -count=1 -json -timeout 12m -run "TestE2E|TestWindowsOwner|TestDirectProber" ./internal/firewall/ ./internal/tunnel/awg/ ./internal/split/ ./internal/gameping/ ./cmd/wgclient/ | go run ./tools/ci/annotate
       - name: Build
         shell: pwsh
         run: |

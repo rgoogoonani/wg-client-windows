@@ -52,7 +52,7 @@ func newSubscriptionUpdater(c *Core) *subscriptionUpdater {
 	u := &subscriptionUpdater{
 		c:      c,
 		path:   filepath.Join(c.opts.DataDir, "subscriptions.json"),
-		client: &http.Client{Timeout: 30 * time.Second},
+		client: c.opts.HTTPClient,
 	}
 	if b, err := os.ReadFile(u.path); err == nil {
 		_ = json.Unmarshal(b, &u.subs)

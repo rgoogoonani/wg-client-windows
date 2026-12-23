@@ -126,7 +126,6 @@ type Conn struct {
 	rx, tx  uint64
 	state   string
 	localIP string
-	everUp  bool
 	err     error
 	lastLog string
 	// authFailed / tlsFailed are learned from the log and state lines and
@@ -600,7 +599,6 @@ func (c *Conn) handle(line string) {
 			connected := f[1] == "CONNECTED"
 			switch {
 			case connected:
-				c.everUp = true
 				c.tlsFailed, c.authFailed = false, false
 				c.next[c.used.host] = c.used.index // it works: try it first again
 				c.addNetOptions()
@@ -767,9 +765,10 @@ func (c *Conn) Info() UpInfo {
 func (c *Conn) Snapshot() tunnel.Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := tunnel.Snapshot{Rx: c.rx, Tx: c.tx, Up: c.state == "CONNECTED", LocalIP: c.localIP, Detail: strings.ToLower(c.state)}
-	s.Reconnecting = c.everUp && c.state != "CONNECTED"
-	return s
+	return tunnel.Snapshot{
+		Rx: c.rx, Tx: c.tx, Up: c.state == "CONNECTED", SelfHealing: true,
+		Full: c.upInfo.RedirectGateway, LocalIP: c.localIP, Detail: strings.ToLower(c.state),
+	}
 }
 
 // Done implements tunnel.Conn.

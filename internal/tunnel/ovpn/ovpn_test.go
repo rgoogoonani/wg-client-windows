@@ -282,7 +282,7 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 	c := conn.(*Conn)
 	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
 	snap := conn.Snapshot()
-	if snap.Rx != 1500 || snap.Tx != 700 || snap.LocalIP != "10.8.0.6" || snap.Reconnecting {
+	if snap.Rx != 1500 || snap.Tx != 700 || snap.LocalIP != "10.8.0.6" || !snap.SelfHealing {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 	if got := c.TunnelAddr().String(); got != "10.8.0.6" {

@@ -137,6 +137,9 @@ func refreshEndpoints(ctx context.Context, dev *device.Device, cfg *config.WGCon
 	}
 	for _, p := range cfg.Peers {
 		if peer := dev.LookupPeer(device.NoisePublicKey(p.PublicKey)); peer != nil && !p.Endpoint.IsEmpty() {
+			// The server may have forgotten the current keys. This also
+			// allows a new handshake right after an unanswered one.
+			peer.ExpireCurrentKeypairs()
 			_ = peer.SendHandshakeInitiation(false)
 		}
 	}

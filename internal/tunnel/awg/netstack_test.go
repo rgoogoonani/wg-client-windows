@@ -174,7 +174,7 @@ func TestRefreshMovesToNextAddress(t *testing.T) {
 	if rebound != 1 {
 		t.Errorf("new sockets were pinned %d times", rebound)
 	}
-	for end := time.Now().Add(8 * time.Second); tun.Snapshot().LastHandshake.IsZero(); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(4 * time.Second); tun.Snapshot().LastHandshake.IsZero(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("no handshake after Refresh")
 		}

@@ -55,8 +55,14 @@ type Snapshot struct {
 	// (OpenVPN "CONNECTED"). WireGuard drivers leave it false and the
 	// manager derives the state from LastHandshake.
 	Up bool
-	// Reconnecting is set by drivers whose protocol reconnects internally.
-	Reconnecting bool
+	// SelfHealing is set by drivers whose protocol finds out by itself
+	// that the server is gone and connects again (OpenVPN): pushing it
+	// meanwhile would only start it over.
+	SelfHealing bool
+	// Full is set when all internet traffic goes through the tunnel
+	// (except what the user sends around it): a kill switch then has to
+	// close the internet while the tunnel is down.
+	Full bool
 	// Apps holds cumulative per-application usage (split tunnel only).
 	Apps map[string]stats.Counter
 	// LocalIP is the tunnel address assigned to this computer.
@@ -107,5 +113,8 @@ type Status struct {
 	LatencyMs     int       `json:"latencyMs,omitempty"`
 	Split         bool      `json:"split"`
 	KillSwitch    bool      `json:"killSwitch"`
-	Detail        string    `json:"detail,omitempty"`
+	// Blocked is set while the kill switch keeps the internet closed
+	// because the VPN is down. Disconnecting opens it.
+	Blocked bool   `json:"blocked,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }

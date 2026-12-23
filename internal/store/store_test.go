@@ -64,7 +64,7 @@ func TestStoreLifecycle(t *testing.T) {
 	if err != nil || sec.Text == "" {
 		t.Fatalf("secret: %v", err)
 	}
-	if id, dup := s.FindDuplicate(&config.Parsed{Protocol: config.ProtoAmneziaWG, Text: sec.Text}); !dup || id != p1.ID {
+	if !s.Texts()[sec.Text] {
 		t.Fatal("duplicate not detected")
 	}
 	// Rename to an existing name gets a suffix.

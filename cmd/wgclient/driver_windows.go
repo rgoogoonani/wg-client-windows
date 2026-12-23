@@ -8,6 +8,7 @@ import (
 
 	"github.com/rgoogoonani/wg-client-windows/internal/firewall"
 	"github.com/rgoogoonani/wg-client-windows/internal/serverdns"
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/ovpn"
@@ -26,6 +27,16 @@ func newWindowsDriver(dataDir string) (tunnel.Driver, *ovpn.Driver) {
 	serverdns.Default.Servers = dns.Servers
 	ov := newOpenVPNDriver(dataDir)
 	return &awg.WindowsDriver{OpenVPN: ov}, ov
+}
+
+// guard keeps the internet closed for the kill switch while there is no
+// tunnel to do it. The service itself and OpenVPN still get through.
+func guard(on bool, s store.Settings) error {
+	if !on {
+		firewall.Release()
+		return nil
+	}
+	return firewall.Hold(firewall.Options{BlockAll: true, AllowLAN: s.AllowLAN})
 }
 
 func appDir() string {

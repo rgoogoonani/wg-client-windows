@@ -328,6 +328,8 @@ func (t *SplitTunnel) Snapshot() tunnel.Snapshot {
 	s := t.vpn.Snapshot()
 	s.Apps = t.engine.Apps()
 	s.Detail = "split"
+	// No limit on what the VPN reaches: only the rules let traffic past it.
+	s.Full = t.reach == nil || t.reach() == nil
 	return s
 }
 

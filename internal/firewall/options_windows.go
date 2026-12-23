@@ -348,33 +348,33 @@ func permitLAN(session uintptr, bo *baseObjects, weight uint8) error {
 	if len(lanV4) == 0 {
 		return errors.New("no ranges")
 	}
-	v4 := make([]wtFwpV4AddrAndMask, len(lanV4))
+	v4 := make([]*wtFwpV4AddrAndMask, len(lanV4))
 	conds4 := make([]wtFwpmFilterCondition0, len(lanV4))
 	for i, p := range lanV4 {
 		a := p.Addr().As4()
-		v4[i] = wtFwpV4AddrAndMask{
+		v4[i] = onHeap(wtFwpV4AddrAndMask{
 			addr: uint32(a[0])<<24 | uint32(a[1])<<16 | uint32(a[2])<<8 | uint32(a[3]),
 			mask: ^uint32(0) << (32 - p.Bits()),
-		}
+		})
 		conds4[i] = wtFwpmFilterCondition0{
 			fieldKey:  cFWPM_CONDITION_IP_REMOTE_ADDRESS,
 			matchType: cFWP_MATCH_EQUAL,
 			conditionValue: wtFwpConditionValue0{
 				_type: cFWP_V4_ADDR_MASK,
-				value: uintptr(unsafe.Pointer(&v4[i])),
+				value: uintptr(unsafe.Pointer(v4[i])),
 			},
 		}
 	}
-	v6 := make([]wtFwpV6AddrAndMask, len(lanV6))
+	v6 := make([]*wtFwpV6AddrAndMask, len(lanV6))
 	conds6 := make([]wtFwpmFilterCondition0, len(lanV6))
 	for i, p := range lanV6 {
-		v6[i] = wtFwpV6AddrAndMask{addr: p.Addr().As16(), prefixLength: uint8(p.Bits())}
+		v6[i] = onHeap(wtFwpV6AddrAndMask{addr: p.Addr().As16(), prefixLength: uint8(p.Bits())})
 		conds6[i] = wtFwpmFilterCondition0{
 			fieldKey:  cFWPM_CONDITION_IP_REMOTE_ADDRESS,
 			matchType: cFWP_MATCH_EQUAL,
 			conditionValue: wtFwpConditionValue0{
 				_type: cFWP_V6_ADDR_MASK,
-				value: uintptr(unsafe.Pointer(&v6[i])),
+				value: uintptr(unsafe.Pointer(v6[i])),
 			},
 		}
 	}

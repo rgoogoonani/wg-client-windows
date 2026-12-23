@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -130,14 +131,14 @@ func (hangDialer) DialContext(ctx context.Context, network, _ string) (net.Conn,
 	return a, nil
 }
 
-func quickDNS(t *testing.T) {
-	a, b, c := dnsTimeout, dnsNext, dnsPatience
+// Questions a test has finished with may still be waiting for a server, so
+// the knobs are set once for the whole package.
+func TestMain(m *testing.M) {
 	dnsTimeout, dnsNext, dnsPatience = 2*time.Second, 100*time.Millisecond, 150*time.Millisecond
-	t.Cleanup(func() { dnsTimeout, dnsNext, dnsPatience = a, b, c })
+	os.Exit(m.Run())
 }
 
 func TestDNSDeadTunnelDoesNotDelayOtherPrograms(t *testing.T) {
-	quickDNS(t)
 	want := netip.MustParseAddr("203.0.113.9")
 	e := &Engine{opts: Options{VPN: hangDialer{}, Direct: &net.Dialer{}, Logf: t.Logf}}
 	d := newDNSProxy(e, DNSConfig{VPN: Servers(netip.MustParseAddrPort("10.99.0.1:53")), Direct: Servers(localDNS(t, want))})
@@ -172,7 +173,6 @@ func TestDNSPrefersTheVPNsAnswer(t *testing.T) {
 }
 
 func TestDNSTriesTheNextServerSoon(t *testing.T) {
-	quickDNS(t)
 	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

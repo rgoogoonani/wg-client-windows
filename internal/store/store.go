@@ -289,24 +289,15 @@ func (s *Store) AddWith(name string, parsed *config.Parsed, extra func(*Profile)
 	return clone(p), nil
 }
 
-// Exists reports whether a profile with identical config text exists and
-// returns its ID.
-func (s *Store) FindDuplicate(parsed *config.Parsed) (string, bool) {
-	s.mu.Lock()
-	ids := make([]string, 0, len(s.profiles))
-	for _, p := range s.profiles {
-		if p.Protocol == parsed.Protocol {
-			ids = append(ids, p.ID)
+// Texts returns the config texts of all profiles, to recognise duplicates.
+func (s *Store) Texts() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range s.List() {
+		if sec, err := s.Secret(p.ID); err == nil {
+			out[sec.Text] = true
 		}
 	}
-	s.mu.Unlock()
-	for _, id := range ids {
-		sec, err := s.Secret(id)
-		if err == nil && sec.Text == parsed.Text {
-			return id, true
-		}
-	}
-	return "", false
+	return out
 }
 
 func (s *Store) writeSecret(id string, sec Secret) error {

@@ -213,7 +213,7 @@ func TestFailoverPicksAnotherProfile(t *testing.T) {
 	}
 	bad := res.Imported[0].ID
 
-	h.core.failover(bad, "test")
+	h.core.failover(h.core.Manager.Session(), bad, "test")
 	h.waitEvent(t, "notify", 40*time.Second, func(raw string) bool { return strings.Contains(raw, `"failover"`) && strings.Contains(raw, good) })
 	h.waitEvent(t, "status", 30*time.Second, func(raw string) bool {
 		return strings.Contains(raw, `"state":"connected"`) && strings.Contains(raw, good)

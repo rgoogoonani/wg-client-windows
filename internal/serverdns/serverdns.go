@@ -69,6 +69,8 @@ type Resolver struct {
 	// system's routes are available).
 	Dial    DialFunc
 	Servers func() []netip.AddrPort
+	// DoH replaces DoHServers when not nil.
+	DoH []string
 
 	mu   sync.Mutex
 	last map[string][]netip.Addr
@@ -206,15 +208,19 @@ func (r *Resolver) doh(ctx context.Context, host string) ([]netip.Addr, error) {
 		addrs []netip.Addr
 		err   error
 	}
-	results := make(chan answer, len(DoHServers))
-	for _, s := range DoHServers {
+	servers := r.DoH
+	if servers == nil {
+		servers = DoHServers
+	}
+	results := make(chan answer, len(servers))
+	for _, s := range servers {
 		go func() {
 			addrs, err := dohLookup(ctx, client, s, host)
 			results <- answer{addrs, err}
 		}()
 	}
 	err := errors.New("no DNS-over-HTTPS server")
-	for range DoHServers {
+	for range servers {
 		a := <-results
 		if a.err == nil {
 			return a.addrs, nil

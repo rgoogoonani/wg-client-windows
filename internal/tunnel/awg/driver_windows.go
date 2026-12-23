@@ -209,7 +209,7 @@ func (t *FullTunnel) Snapshot() tunnel.Snapshot {
 		return tunnel.Snapshot{}
 	}
 	st := ParseIpcGet(s)
-	snap := tunnel.Snapshot{Rx: st.Rx, Tx: st.Tx, LastHandshake: st.LastHandshake}
+	snap := tunnel.Snapshot{Rx: st.Rx, Tx: st.Tx, LastHandshake: st.LastHandshake, Full: t.eff.FullV4 || t.eff.FullV6}
 	if len(t.cfg.Interface.Addresses) > 0 {
 		snap.LocalIP = t.cfg.Interface.Addresses[0].Addr().String()
 	}

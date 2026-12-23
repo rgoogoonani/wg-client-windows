@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2019-2026 WireGuard LLC. All Rights Reserved.
  * Copied from wireguard-windows v1.1.1 (keeps condition values alive
- * until the filters are added).
+ * until the filters are added), changed to keep them off the stack.
  */
 
 package firewall
@@ -29,13 +29,14 @@ var (
 	linkLocalRouterMulticast = wtFwpByteArray16{[16]uint8{0xFF, 0x02, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2}}
 )
 
-func permitTunInterface(session uintptr, baseObjects *baseObjects, weight uint8, ifLUID uint64) error {
+func permitTunInterface(session uintptr, baseObjects *baseObjects, weight uint8, luid uint64) error {
+	ifLUID := onHeap(luid)
 	ifaceCondition := wtFwpmFilterCondition0{
 		fieldKey:  cFWPM_CONDITION_IP_LOCAL_INTERFACE,
 		matchType: cFWP_MATCH_EQUAL,
 		conditionValue: wtFwpConditionValue0{
 			_type: cFWP_UINT64,
-			value: (uintptr)(unsafe.Pointer(&ifLUID)),
+			value: (uintptr)(unsafe.Pointer(ifLUID)),
 		},
 	}
 
@@ -158,13 +159,13 @@ func permitWireGuardService(session uintptr, baseObjects *baseObjects, weight ui
 		return wrapErr(err)
 	}
 
-	sdBlob := wtFwpByteBlob{sd.Length(), (*byte)(unsafe.Pointer(sd))}
+	sdBlob := onHeap(wtFwpByteBlob{sd.Length(), (*byte)(unsafe.Pointer(sd))})
 	conditions[1] = wtFwpmFilterCondition0{
 		fieldKey:  cFWPM_CONDITION_ALE_USER_ID,
 		matchType: cFWP_MATCH_EQUAL,
 		conditionValue: wtFwpConditionValue0{
 			_type: cFWP_SECURITY_DESCRIPTOR_TYPE,
-			value: uintptr(unsafe.Pointer(&sdBlob)),
+			value: uintptr(unsafe.Pointer(sdBlob)),
 		},
 	}
 
@@ -1119,16 +1120,16 @@ func blockDNS(except []netip.Addr, session uintptr, baseObjects *baseObjects, we
 		if !ip.Is6() {
 			continue
 		}
-		address := wtFwpByteArray16{byteArray16: ip.As16()}
+		address := onHeap(wtFwpByteArray16{byteArray16: ip.As16()})
 		allowConditionsV6 = append(allowConditionsV6, wtFwpmFilterCondition0{
 			fieldKey:  cFWPM_CONDITION_IP_REMOTE_ADDRESS,
 			matchType: cFWP_MATCH_EQUAL,
 			conditionValue: wtFwpConditionValue0{
 				_type: cFWP_BYTE_ARRAY16_TYPE,
-				value: uintptr(unsafe.Pointer(&address)),
+				value: uintptr(unsafe.Pointer(address)),
 			},
 		})
-		storedPointers = append(storedPointers, &address)
+		storedPointers = append(storedPointers, address)
 	}
 
 	filter = wtFwpmFilter0{

@@ -40,7 +40,9 @@ func newHarnessWith(t *testing.T, dir string, opts Options) *harness {
 	t.Helper()
 	opts.DataDir = dir
 	opts.Protector = store.NopProtector{}
-	opts.Driver = &awg.NetDriver{}
+	if opts.Driver == nil {
+		opts.Driver = &awg.NetDriver{}
+	}
 	opts.IPInfo = func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error) {
 		return "203.0.113.7", "DE", 42 * time.Millisecond, nil
 	}
