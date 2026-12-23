@@ -122,7 +122,7 @@ type Conn struct {
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
-	mgmt    net.Conn
+	mgmt    *management
 	rx, tx  uint64
 	state   string
 	localIP string
@@ -134,7 +134,6 @@ type Conn struct {
 	tlsFailed  bool
 	closing    bool
 	done       chan struct{}
-	writeMu    sync.Mutex
 	secret     secrets
 	// tried are the reasons for which the process was already started
 	// again with other options; retry holds those options until then.
@@ -406,13 +405,13 @@ func (c *Conn) launch(ctx context.Context, exe string, extra []string) (*process
 		<-p.exited
 		return nil, err
 	}
-	var mgmt net.Conn
+	var mgmt *management
 	select {
 	case a := <-acc:
 		if a.err != nil {
 			return kill(tunnel.Errorf(tunnel.CodeTunnelFailed, "OpenVPN management: %v", a.err))
 		}
-		mgmt = a.conn
+		mgmt = &management{conn: a.conn, logf: c.logf}
 	case err := <-p.exited:
 		c.mu.Lock()
 		last := c.lastLog
@@ -429,16 +428,15 @@ func (c *Conn) launch(ctx context.Context, exe string, extra []string) (*process
 	c.cmd, c.mgmt = cmd, mgmt
 	closing := c.closing
 	c.mu.Unlock()
+	// OpenVPN starts with a hold, so all of these arrive before it goes on.
+	mgmt.send("log on", "state on", "bytecount 1", holdRelease)
+	if closing {
+		mgmt.terminate()
+	}
 	go func() {
 		c.readManagement(mgmt)
 		close(p.mgmtDone)
 	}()
-	for _, line := range []string{"log on", "state on", "bytecount 1", "hold release"} {
-		c.send(line)
-	}
-	if closing {
-		c.send("signal SIGTERM")
-	}
 	return p, nil
 }
 
@@ -453,7 +451,7 @@ func (c *Conn) supervise(p *process, exe string, extra []string, key [32]byte) {
 		case <-time.After(2 * time.Second):
 		}
 		c.mu.Lock()
-		c.mgmt.Close()
+		c.mgmt.close()
 		retry := c.retry
 		if c.closing || c.err != nil {
 			retry = nil
@@ -509,21 +507,11 @@ func (c *Conn) exitError(err error) error {
 	return tunnel.Errorf(tunnel.CodeTunnelFailed, "%s", msg)
 }
 
-func (c *Conn) send(line string) {
+// management is the conversation with the running process.
+func (c *Conn) management() *management {
 	c.mu.Lock()
-	mgmt := c.mgmt
-	c.mu.Unlock()
-	c.sendTo(mgmt, line)
-}
-
-func (c *Conn) sendTo(mgmt net.Conn, line string) {
-	if mgmt == nil {
-		return
-	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_ = mgmt.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, _ = io.WriteString(mgmt, line+"\n")
+	defer c.mu.Unlock()
+	return c.mgmt
 }
 
 func (c *Conn) readLog(r io.Reader) {
@@ -562,15 +550,16 @@ func (c *Conn) fail(err error) {
 	go c.stop()
 }
 
-func (c *Conn) readManagement(mgmt net.Conn) {
-	sc := bufio.NewScanner(mgmt)
+func (c *Conn) readManagement(mgmt *management) {
+	sc := bufio.NewScanner(mgmt.conn)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		c.handle(sc.Text())
+		mgmt.answered(sc.Text())
+		c.handle(mgmt, sc.Text())
 	}
 }
 
-func (c *Conn) handle(line string) {
+func (c *Conn) handle(mgmt *management, line string) {
 	switch {
 	case strings.HasPrefix(line, ">BYTECOUNT:"):
 		parts := strings.SplitN(strings.TrimPrefix(line, ">BYTECOUNT:"), ",", 2)
@@ -584,7 +573,7 @@ func (c *Conn) handle(line string) {
 	case strings.HasPrefix(line, ">LOG:"):
 		c.handleLog(line)
 	case strings.HasPrefix(line, ">REMOTE:"):
-		go c.answerRemote(strings.TrimPrefix(line, ">REMOTE:"))
+		go c.answerRemote(mgmt, strings.TrimPrefix(line, ">REMOTE:"))
 	case strings.HasPrefix(line, ">UPDOWN:"):
 		c.handleUpDown(strings.TrimPrefix(line, ">UPDOWN:"))
 	case strings.HasPrefix(line, ">STATE:"):
@@ -634,19 +623,18 @@ func (c *Conn) handle(line string) {
 		case strings.HasPrefix(msg, "Verification Failed"):
 			c.fail(tunnel.Fatalf(tunnel.CodeAuthFailed, "the password was not accepted"))
 		case strings.Contains(msg, "'Auth'"):
-			c.send("username \"Auth\" " + quote(c.secret.user))
-			c.send("password \"Auth\" " + quote(c.secret.pass))
+			mgmt.send("username \"Auth\" "+quote(c.secret.user), "password \"Auth\" "+quote(c.secret.pass))
 		case strings.Contains(msg, "'Private Key'"):
 			if c.secret.keyPass == "" {
 				c.fail(tunnel.Fatalf(tunnel.CodeCredentialsRequired, "the private key needs a password"))
 				return
 			}
-			c.send("password \"Private Key\" " + quote(c.secret.keyPass))
+			mgmt.send("password \"Private Key\" " + quote(c.secret.keyPass))
 		case strings.Contains(msg, "'HTTP Proxy'"):
 			c.fail(tunnel.Fatalf(tunnel.CodeCredentialsRequired, "the HTTP proxy needs a password"))
 		}
 	case strings.HasPrefix(line, ">HOLD:"):
-		c.send("hold release")
+		mgmt.release()
 	case strings.HasPrefix(line, ">FATAL:"):
 		c.fail(tunnel.Fatalf(tunnel.CodeTunnelFailed, "OpenVPN: %s", strings.TrimPrefix(line, ">FATAL:")))
 	}
@@ -694,7 +682,7 @@ func (c *Conn) handleLog(line string) {
 	}
 	c.tried[kind] = true
 	c.retry = append(c.retry, lines...)
-	go c.sendTo(c.mgmt, "signal SIGTERM")
+	go c.mgmt.terminate()
 }
 
 // addNetOptions completes upInfo with the profile's and the server's
@@ -714,16 +702,16 @@ func (c *Conn) addNetOptions() {
 // answerRemote chooses the address for a connection attempt. OpenVPN would
 // use the system's DNS, which leads into the tunnel that is down when it
 // reconnects, and would not try a name's addresses in turn.
-func (c *Conn) answerRemote(msg string) {
+func (c *Conn) answerRemote(mgmt *management, msg string) {
 	f := strings.Split(msg, ",")
 	if len(f) < 3 || c.proxied {
-		c.send("remote ACCEPT")
+		mgmt.send("remote ACCEPT")
 		return
 	}
 	host, proto := f[0], strings.ToLower(f[2])
 	port, err := strconv.ParseUint(f[1], 10, 16)
 	if err != nil {
-		c.send("remote ACCEPT")
+		mgmt.send("remote ACCEPT")
 		return
 	}
 	lookup := c.d.Lookup
@@ -736,7 +724,7 @@ func (c *Conn) answerRemote(msg string) {
 	})
 	if err != nil || len(addrs) == 0 {
 		c.logf("openvpn: looking up %s failed: %v", host, err)
-		c.send("remote ACCEPT")
+		mgmt.send("remote ACCEPT")
 		return
 	}
 	c.mu.Lock()
@@ -748,10 +736,10 @@ func (c *Conn) answerRemote(msg string) {
 		c.platform.Server(netip.AddrPortFrom(addrs[i], uint16(port)))
 	}
 	if addrs[i].String() == host {
-		c.send("remote ACCEPT")
+		mgmt.send("remote ACCEPT")
 		return
 	}
-	c.send(fmt.Sprintf("remote MOD %s %d", addrs[i], port))
+	mgmt.send(fmt.Sprintf("remote MOD %s %d", addrs[i], port))
 }
 
 // Info returns what is known about the established tunnel.
@@ -784,7 +772,7 @@ func (c *Conn) Err() error {
 // Refresh restarts the connection inside OpenVPN (new handshake, routes
 // re-applied) without stopping the process.
 func (c *Conn) Refresh() error {
-	c.send("signal SIGUSR1")
+	c.management().send("signal SIGUSR1")
 	return nil
 }
 
@@ -839,7 +827,7 @@ func (c *Conn) stop() {
 	c.closing = true
 	c.mu.Unlock()
 	c.cancel()
-	c.send("signal SIGTERM")
+	c.management().terminate()
 	select {
 	case <-c.done:
 	case <-time.After(6 * time.Second):

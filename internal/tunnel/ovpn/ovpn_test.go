@@ -65,13 +65,31 @@ func fakeOpenVPN(scenario string) int {
 	defer c.Close()
 	r := bufio.NewReader(c)
 	send := func(s string) { fmt.Fprintf(c, "%s\r\n", s) }
+	// On Windows, OpenVPN loses commands that arrive while it handles
+	// another one, and its own messages when a command arrives that it does
+	// not wait for. This one stops then.
+	undisturbed := func() {
+		_ = c.SetReadDeadline(time.Now().Add(15 * time.Millisecond))
+		if early, _ := r.Peek(1); len(early) > 0 {
+			line, _ := r.ReadString('\n')
+			fmt.Printf("a command came too early: %q\n", line)
+			os.Exit(4)
+		}
+		_ = c.SetReadDeadline(time.Time{})
+	}
+	read := func() (string, error) {
+		line, err := r.ReadString('\n')
+		if err == nil {
+			undisturbed()
+		}
+		return strings.TrimRight(line, "\r\n"), err
+	}
 	expect := func(prefix string) string {
 		for {
-			line, err := r.ReadString('\n')
+			line, err := read()
 			if err != nil {
 				os.Exit(3)
 			}
-			line = strings.TrimRight(line, "\r\n")
 			if strings.HasPrefix(line, prefix) {
 				send("SUCCESS: " + line)
 				return line
@@ -82,6 +100,7 @@ func fakeOpenVPN(scenario string) int {
 	send(">INFO:OpenVPN Management Interface Version 5 -- type 'help' for more info")
 	send(">HOLD:Waiting for hold release:0")
 	expect("hold release")
+	undisturbed()
 	if scenario == "tls" {
 		fmt.Println("TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)")
 		fmt.Println("TLS Error: TLS handshake failed")
@@ -127,15 +146,12 @@ func fakeOpenVPN(scenario string) int {
 	upEnv("203.0.113.10")
 	send(">STATE:1700000001,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
 	send(">BYTECOUNT:1500,700")
-	// The driver may release the first hold twice; only a hold after a
-	// restart reconnects.
 	held := false
 	for {
-		line, err := r.ReadString('\n')
+		line, err := read()
 		if err != nil {
 			return 0
 		}
-		line = strings.TrimRight(line, "\r\n")
 		switch line {
 		case "signal SIGUSR1":
 			send("SUCCESS: signal SIGUSR1 thrown")
@@ -148,9 +164,11 @@ func fakeOpenVPN(scenario string) int {
 		case "hold release":
 			send("SUCCESS: hold release succeeded")
 			if !held {
-				continue
+				fmt.Println("released without a hold")
+				return 5
 			}
 			held = false
+			undisturbed()
 			remote()
 			upEnv("203.0.113.11")
 			send(">STATE:1700000003,CONNECTED,SUCCESS,10.8.0.6,203.0.113.11,443,,")
