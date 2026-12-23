@@ -1,7 +1,7 @@
 import { BarChart3, Gamepad2, Home, Layers, Minus, Radar, Settings as Cog, Shapes, X, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { inWails, wails } from "../api/transport";
-import { t } from "../i18n";
+import { isolate, t } from "../i18n";
 import { act, go, importFiles, setState, useStore, type Page } from "../store";
 export function TitleBar() {
   return (
@@ -57,7 +57,7 @@ export function Sidebar() {
       <div className="grow" />
       <div className="side-status" title={t(`state.${status.state}`)}>
         <i className="dot" style={{ background: stateColor[status.state] }} />
-        <span className="ellipsis">{status.state === "connected" && status.profileName ? status.profileName : t(`state.${status.state}`)}</span>
+        <span className="ellipsis">{status.state === "connected" && status.profileName ? isolate(status.profileName) : t(`state.${status.state}`)}</span>
       </div>
     </nav>
   );

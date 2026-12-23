@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { HopId, HopStats, Level, MonitorSnapshot } from "../api/types";
 import { LineChart } from "../components/Chart";
 import { Glass, LevelDot, Segmented } from "../components/ui";
-import { digits, local, t, type MessageKey } from "../i18n";
+import { digits, isolate, local, type MessageKey, t } from "../i18n";
 import { ms as fmtMs, pct, tick } from "../lib/format";
 import { levelColors, levelName, scales } from "../lib/levels";
 import { act, getState, setState, useStore } from "../store";
@@ -315,7 +315,7 @@ export default function MonitorPage() {
             {!current && <option value="">–</option>}
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {isolate(p.name)}
               </option>
             ))}
           </select>

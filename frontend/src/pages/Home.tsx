@@ -5,7 +5,7 @@ import { AppPicker, ruleKey, ruleLabel } from "../components/AppPicker";
 import { LineChart, Legend } from "../components/Chart";
 import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
-import { errorText, lang, local, t } from "../i18n";
+import { errorText, isolate, lang, local, t } from "../i18n";
 import { axisUnit, bytesParts, duration, ms as fmtMs, rate, rateParts, tick } from "../lib/format";
 import { gameOfRule } from "../lib/games";
 import { act, connect, disconnect, findBestForGame, getState, saveSettings, setState, smartConnect, useStore } from "../store";
@@ -29,7 +29,7 @@ function ConnectOrb() {
   let sub = action;
   if (err) sub = errorText(status.errorCode, status.error);
   else if (busy && !testing && status.warning) sub = errorText(status.warning, status.error);
-  else if (busy && !testing && status.profileName) sub = status.profileName;
+  else if (busy && !testing && status.profileName) sub = isolate(status.profileName);
   return (
     <>
       <div className={`orb-wrap ${cls}`} style={{ ["--orb-glow" as string]: glow }}>
@@ -138,7 +138,7 @@ function ProfilePicker({ onClose }: { onClose: () => void }) {
               </span>
               <span className="grow">
                 <span className="title ellipsis" style={{ display: "block" }}>
-                  {p.name}
+                  {isolate(p.name)}
                 </span>
                 <span className="meta">
                   <ProtoBadge p={p.protocol} />
@@ -173,7 +173,7 @@ function SelectedProfile() {
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="muted small">{t("home.selected")}</div>
-          <div className="name ellipsis">{p.name}</div>
+          <div className="name ellipsis">{isolate(p.name)}</div>
           <div className="row small muted" style={{ gap: 8, marginTop: 2 }}>
             <ProtoBadge p={p.protocol} />
             {q?.server?.ok && (
@@ -243,7 +243,7 @@ function ModeCard() {
                 {gameApps.map((r) => (
                   <span key={ruleKey(r)} className="chip game-app">
                     <Gamepad2 size={14} />
-                    <span className="ellipsis">{ruleLabel(r)}</span>
+                    <span className="ellipsis">{isolate(ruleLabel(r))}</span>
                     <button className="icon-btn" title={t("apps.remove")} aria-label={t("apps.remove")} onClick={() => removeApp(r)}>
                       <X size={13} />
                     </button>

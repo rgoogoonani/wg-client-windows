@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { LogLine, Settings, Subscription, UpdateInfo } from "../api/types";
 import { call, inWails } from "../api/transport";
 import { Confirm, Glass, Segmented, Setting, Spinner, Toggle } from "../components/ui";
-import { t, version } from "../i18n";
+import { isolate, t, version } from "../i18n";
 import { ago, asciiDigits, parseIPs, parseNumber } from "../lib/format";
 import { act, saveSettings, setState, toast, useStore } from "../store";
 
@@ -171,7 +171,7 @@ function Subscriptions() {
                 <Link2 size={16} />
               </span>
               <div className="grow">
-                <div className="title ellipsis">{s.name || s.url}</div>
+                <div className="title ellipsis">{isolate(s.name || s.url)}</div>
                 <div className="meta">
                   <span>{t("settings.subCount", { n: s.count })}</span>
                   <span>{t("settings.subUpdated", { time: ago(s.lastUpdate) })}</span>

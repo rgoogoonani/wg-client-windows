@@ -5,7 +5,7 @@ import { Empty, Glass, GradeBadge, LevelDot, ProtoBadge, Segmented, Spinner, ava
 import { call } from "../api/transport";
 import { ago, ms as fmtMs, pct } from "../lib/format";
 import { better, levelOf, scales } from "../lib/levels";
-import { digits, local, problemText, t } from "../i18n";
+import { digits, isolate, local, problemText, t } from "../i18n";
 import { DIRECT, act, connect, getState, saveSettings, setState, useStore } from "../store";
 
 type Platform = "all" | "pc" | "mobile";
@@ -58,7 +58,7 @@ function ResultRow({ e, rank, baseline }: { e: GameEntry; rank?: number; baselin
         </span>
       )}
       <div className="grow">
-        <div className="title ellipsis">{name}</div>
+        <div className="title ellipsis">{isolate(name)}</div>
         <div className="meta">
           {p && <ProtoBadge p={p.protocol} />}
           {r.ok && <MethodChip e={e} />}
@@ -358,7 +358,7 @@ export default function GamesPage() {
             <Trophy size={22} color="var(--warn)" />
             <div className="grow">
               <div className="muted small">{t("games.best", { game: summary ? local(summary.name) : "" })}</div>
-              <div style={{ fontWeight: 700, fontSize: 17 }}>{bestProfile.name}</div>
+              <div style={{ fontWeight: 700, fontSize: 17 }}>{isolate(bestProfile.name)}</div>
             </div>
             <div className="metric">
               <div className="v num">

@@ -4,7 +4,7 @@ import type { AppUsage, UsagePoint, UsageSummary } from "../api/types";
 import { Legend, StackedColumns } from "../components/Chart";
 import { Confirm, Glass, Segmented, Spinner } from "../components/ui";
 import { call } from "../api/transport";
-import { lang, t, type MessageKey } from "../i18n";
+import { isolate, lang, type MessageKey, t } from "../i18n";
 import { axisUnit, bytes, bytesParts, tick, timeLabel } from "../lib/format";
 import { act, useStore } from "../store";
 
@@ -125,7 +125,7 @@ export default function UsagePage() {
   const { div, unit } = axisUnit(Math.max(1, ...(points ?? []).map((p) => p.rx + p.tx)), "bytes");
   const scaled = series.map((s) => ({ ...s, values: s.values.map((v) => (v ?? 0) / div) }));
   const perConfig = profiles
-    .map((p) => ({ key: p.id, label: p.name, total: p.month }))
+    .map((p) => ({ key: p.id, label: isolate(p.name), total: p.month }))
     .filter((r) => r.total > 0)
     .sort((a, b) => b.total - a.total);
 
@@ -140,7 +140,7 @@ export default function UsagePage() {
           <option value="">{t("usage.allConfigs")}</option>
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name}
+              {isolate(p.name)}
             </option>
           ))}
         </select>

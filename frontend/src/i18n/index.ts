@@ -30,11 +30,19 @@ export function version(v: string): string {
   return current === "fa" ? v.replace(/[0-9]/g, (d) => faDigits[Number(d)]) : v;
 }
 
+/**
+ * Keeps a name's own reading direction inside text of another one:
+ * "7-Zip" would read "Zip-7" in a Persian line.
+ */
+export function isolate(name: string): string {
+  return name && `\u2068${name}\u2069`;
+}
+
 export function t(key: MessageKey, vars?: Record<string, string | number>): string {
   let s = dicts[current][key] ?? en[key] ?? key;
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
-      s = s.split(`{${k}}`).join(typeof v === "number" ? digits(v) : v);
+      s = s.split(`{${k}}`).join(typeof v === "number" ? digits(v) : isolate(v));
     }
   }
   return s;

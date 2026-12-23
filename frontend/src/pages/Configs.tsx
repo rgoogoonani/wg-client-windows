@@ -4,7 +4,7 @@ import type { Profile } from "../api/types";
 import { ImportDialog } from "../components/Dialogs";
 import { Confirm, Empty, Glass, GradeBadge, LevelDot, MenuButton, Modal, ProtoBadge, Segmented, Spinner, avatarStyle, initials } from "../components/ui";
 import { inWails } from "../api/transport";
-import { digits, problemText, t } from "../i18n";
+import { digits, isolate, problemText, t } from "../i18n";
 import { bytes, ms as fmtMs, parseNumber } from "../lib/format";
 import { act, connect, disconnect, setState, toast, useStore } from "../store";
 
@@ -46,7 +46,7 @@ function EditDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
   return (
     <Modal
       wide
-      title={`${t("configs.edit")}: ${p.name}`}
+      title={`${t("configs.edit")}: ${isolate(p.name)}`}
       onClose={onClose}
       actions={
         <>
@@ -89,7 +89,7 @@ function QuotaDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
   };
   return (
     <Modal
-      title={`${t("configs.quota")}: ${p.name}`}
+      title={`${t("configs.quota")}: ${isolate(p.name)}`}
       onClose={onClose}
       actions={
         <>
@@ -171,7 +171,7 @@ function Row({ p, rank }: { p: Profile; rank?: number }) {
       </span>
       <div className="grow">
         <div className="row" style={{ gap: 8 }}>
-          <span className="title ellipsis">{p.name}</span>
+          <span className="title ellipsis">{isolate(p.name)}</span>
           {p.favorite && <Star size={13} fill="var(--warn)" color="var(--warn)" />}
         </div>
         <div className="meta">

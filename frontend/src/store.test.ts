@@ -89,7 +89,7 @@ describe("updates and quota", () => {
 
   it("shows quota notices in the window", () => {
     onEvent({ type: "notify", data: { kind: "quota100", data: { profile: "Germany" } } });
-    expect(getState().toasts.at(-1)?.text).toBe("حجم «Germany» تمام شد.");
+    expect(getState().toasts.at(-1)?.text).toBe("حجم «\u2068Germany\u2069» تمام شد.");
   });
 });
 
