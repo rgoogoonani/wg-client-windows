@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +37,22 @@ type UpdateInfo struct {
 	Notes   string `json:"notes,omitempty"`
 	// Asset is the installer download, when the release has one.
 	Asset string `json:"asset,omitempty"`
+}
+
+// WithExtension completes a file name chosen in the save dialog: Windows
+// hides known extensions there and leaves them out of the result. A file
+// that exists is not replaced then, as the dialog asked about another name.
+func WithExtension(path, ext string) string {
+	if ext == "" || strings.EqualFold(filepath.Ext(path), ext) {
+		return path
+	}
+	out := path + ext
+	for i := 2; ; i++ {
+		if _, err := os.Stat(out); err != nil {
+			return out
+		}
+		out = fmt.Sprintf("%s (%d)%s", path, i, ext)
+	}
 }
 
 // Version compares dotted versions ("1.2.10" > "1.2.9"); suffixes after

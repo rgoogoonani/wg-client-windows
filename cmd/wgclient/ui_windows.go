@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -375,10 +376,15 @@ func (d *desktop) registerLocal() *ui.Updates {
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, ui.CodedError("bad_request", "invalid parameters")
 		}
-		path, err := d.app.Dialog.SaveFile().AttachToWindow(d.win).SetFilename(p.Name).PromptForSingleSelection()
+		dlg := d.app.Dialog.SaveFile().AttachToWindow(d.win).SetFilename(p.Name)
+		if ext := filepath.Ext(p.Name); ext != "" {
+			dlg.AddFilter("*"+ext, "*"+ext)
+		}
+		path, err := dlg.PromptForSingleSelection()
 		if err != nil || path == "" {
 			return false, nil
 		}
+		path = ui.WithExtension(path, filepath.Ext(p.Name))
 		if err := os.WriteFile(path, p.Data, 0o600); err != nil {
 			return nil, ui.CodedError("save_failed", err.Error())
 		}

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -315,5 +317,25 @@ func TestCheckUpdate(t *testing.T) {
 	info, _ = CheckUpdate(context.Background(), srv.Client())
 	if !info.Newer || info.Latest != "1.3.0-beta" {
 		t.Fatalf("%+v", info)
+	}
+}
+
+func TestWithExtension(t *testing.T) {
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	if err := os.WriteFile(at("old.zip"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][3]string{
+		{"a.zip", ".zip", "a.zip"},
+		{"a.ZIP", ".zip", "a.ZIP"},
+		{"backup-2026.12.23", ".zip", "backup-2026.12.23.zip"},
+		{"old.zip", ".zip", "old.zip"}, // the dialog asked
+		{"old", ".zip", "old (2).zip"},
+		{"plain", "", "plain"},
+	} {
+		if got := WithExtension(at(c[0]), c[1]); got != at(c[2]) {
+			t.Errorf("%s: %s, want %s", c[0], got, c[2])
+		}
 	}
 }
