@@ -1,11 +1,14 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // OVPNRemote is one "remote" entry of an OpenVPN config.
@@ -36,32 +39,66 @@ type OVPNConfig struct {
 // "ca ca.crt"), relative to the config's own location.
 type FileLookup func(name string) ([]byte, bool)
 
-// Options that can run programs, load code or write files. OpenVPN runs with
-// full privileges inside the service, so a config must never be able to use
-// these. They are removed and a warning is recorded.
-var ovpnForbidden = map[string]string{
+// OpenVPN runs with full privileges inside the service while its config comes
+// from the user, a seller or a subscription. Only options a client needs to
+// reach a server are therefore kept: a new or unusual option can never run a
+// program, load a library or read and write files.
+var ovpnAllowed = optionSet(`
+	client pull tls-client dev
+	remote remote-random remote-random-hostname proto proto-force port rport lport
+	local bind nobind float multihome connect-retry connect-retry-max connect-timeout
+	server-poll-timeout resolv-retry allow-pull-fqdn allow-recursive-routing
+	http-proxy http-proxy-option http-proxy-retry http-proxy-timeout socks-proxy socks-proxy-retry
+	tun-mtu tun-mtu-extra tun-mtu-max link-mtu udp-mtu max-packet-size mssfix fragment mtu-disc mtu-test
+	sndbuf rcvbuf socket-flags tcp-nodelay tcp-queue-limit txqueuelen fast-io shaper passtos
+	persist-key persist-tun persist-local-ip persist-remote-ip
+	ping ping-restart ping-exit ping-timer-rem keepalive inactive session-timeout explicit-exit-notify
+	comp-lzo comp-noadapt compress allow-compression
+	cipher data-ciphers data-ciphers-fallback ncp-ciphers auth providers
+	tls-cipher tls-ciphersuites tls-groups tls-cert-profile tls-version-min tls-version-max
+	tls-timeout tls-exit ecdh-curve reneg-sec reneg-bytes reneg-pkts hand-window tran-window
+	single-session key-direction replay-window mute-replay-warnings
+	use-prediction-resistance force-tls-key-material-export protocol-flags
+	allow-deprecated-insecure-static-crypto
+	auth-user-pass auth-user-pass-optional auth-nocache auth-retry askpass static-challenge
+	ca cert key dh extra-certs pkcs12 secret tls-auth tls-crypt tls-crypt-v2 crl-verify
+	http-proxy-user-pass
+	remote-cert-tls remote-cert-ku remote-cert-eku ns-cert-type verify-x509-name verify-hash
+	peer-fingerprint x509-username-field
+	route route-ipv6 route-gateway route-ipv6-gateway route-metric route-delay route-method
+	route-nopull route-noexec max-routes redirect-gateway redirect-private block-ipv6
+	block-outside-dns dhcp-option dns register-dns dhcp-renew dhcp-release dhcp-pre-release
+	ip-win32 tap-sleep pull-filter client-nat
+	ifconfig ifconfig-ipv6 ifconfig-nowarn ifconfig-noexec topology tun-ipv6
+	push-peer-info setenv setenv-safe ignore-unknown-option
+	mute disable-dco disable-occ opt-verify compat-mode
+`)
+
+// Options that try to run programs, load code or use files: they are dropped
+// like every other option that is not allowed, but the user is told why.
+var ovpnDangerous = map[string]string{
 	"up": "script", "down": "script", "route-up": "script", "route-pre-down": "script",
 	"ipchange": "script", "tls-verify": "script", "auth-user-pass-verify": "script",
-	"client-connect": "script", "client-disconnect": "script", "learn-address": "script",
-	"dns-updown": "script", "script-security": "script", "plugin": "plugin",
-	"engine": "plugin", "providers": "plugin", "provider-path": "plugin",
-	"pkcs11-providers": "plugin", "pkcs11-id": "plugin", "pkcs11-id-management": "plugin",
-	"pkcs11-protected-authentication": "plugin", "pkcs11-cert-private": "plugin",
-	"pkcs11-private-mode": "plugin", "pkcs11-pin-cache": "plugin",
-	"config": "file", "cd": "file", "chroot": "file", "log": "file", "log-append": "file",
-	"status": "file", "writepid": "file", "replay-persist": "file", "tmp-dir": "file",
-	"tls-export-cert": "file", "ifconfig-pool-persist": "file", "capath": "file",
-	"win-sys": "file", "iproute": "file", "daemon": "control", "service": "control",
-	"management": "control", "management-client": "control", "management-hold": "control",
-	"management-query-passwords": "control", "management-query-proxy": "control",
-	"management-query-remote": "control", "management-forget-disconnect": "control",
-	"management-signal": "control", "management-log-cache": "control",
-	"management-up-down": "control", "management-client-auth": "control",
-	"management-client-user": "control", "management-client-group": "control",
-	"management-external-key": "control", "management-external-cert": "control",
-	"dev-node": "control", "windows-driver": "control", "user": "control", "group": "control",
-	"verb": "control", "syslog": "control", "machine-readable-output": "control",
-	"cryptoapicert": "unsupported", "show-net-up": "control", "suppress-timestamps": "control",
+	"client-connect": "script", "client-disconnect": "script", "client-crresponse": "script",
+	"learn-address": "script", "tls-crypt-v2-verify": "script", "dns-updown": "script",
+	"script-security": "script", "iproute": "script", "plugin": "script", "engine": "script",
+	"cryptoapicert": "unsupported", "pkcs11-providers": "unsupported", "pkcs11-id": "unsupported",
+	"capath": "unsupported", "tls-remote": "unsupported",
+}
+
+// Inline blocks a client config may contain ("connection" and
+// "auth-user-pass" are handled on their own).
+var ovpnBlocks = optionSet(`
+	ca cert key dh extra-certs pkcs12 secret tls-auth tls-crypt tls-crypt-v2 crl-verify
+	http-proxy-user-pass peer-fingerprint verify-hash
+`)
+
+func optionSet(names string) map[string]bool {
+	m := map[string]bool{}
+	for _, n := range strings.Fields(names) {
+		m[n] = true
+	}
+	return m
 }
 
 // Options whose first argument is a file name that we inline as a block.
@@ -95,7 +132,7 @@ func splitOVPNArgs(line string) []string {
 			i++
 			cur.WriteByte(line[i])
 			inArg = true
-		case c == ' ' || c == '\t':
+		case isOVPNSpace(c):
 			if inArg {
 				args = append(args, cur.String())
 				cur.Reset()
@@ -114,8 +151,26 @@ func splitOVPNArgs(line string) []string {
 	return args
 }
 
+// isOVPNSpace matches what separates arguments for OpenVPN (C isspace).
+func isOVPNSpace(c byte) bool {
+	return c == ' ' || c >= '\t' && c <= '\r'
+}
+
+// ovpnName is the option a line sets.
+func ovpnName(arg string) string { return strings.ToLower(strings.TrimLeft(arg, "-")) }
+
+// ovpnClientEnv reports whether an environment value set by a config is one
+// a client passes on to the server (others only serve scripts).
+func ovpnClientEnv(name string) bool {
+	switch name {
+	case "FORWARD_COMPATIBLE", "CLIENT_CERT", "PUSH_PEER_INFO":
+		return true
+	}
+	return strings.HasPrefix(name, "UV_") || strings.HasPrefix(name, "IV_")
+}
+
 func quoteOVPNArg(a string) string {
-	if a != "" && !strings.ContainsAny(a, " \t\"'\\#;") {
+	if a != "" && !strings.ContainsAny(a, " \t\v\f\"'\\#;") {
 		return a
 	}
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(a) + `"`
@@ -143,7 +198,7 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 		}
 	}
 
-	var out strings.Builder
+	var out, tail strings.Builder // tail: lines that belong after everything else
 	lines := strings.Split(text, "\n")
 	defaultPort, defaultProto := uint16(1194), "udp"
 	type pendingRemote struct {
@@ -156,7 +211,7 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 	hasCA, hasCert, hasKey, hasPKCS12, hasSecret := false, false, false, false, false
 	authUserPass := false
 	inConnection := false
-	connProto, connPort := "", ""
+	connProto, connPort, connFirst := "", "", 0
 
 	for i := 0; i < len(lines); i++ {
 		raw := strings.TrimSpace(lines[i])
@@ -167,23 +222,40 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 		if strings.HasPrefix(raw, "<") && strings.HasSuffix(raw, ">") && !strings.HasPrefix(raw, "</") {
 			tag := strings.ToLower(strings.TrimSpace(raw[1 : len(raw)-1]))
 			if tag == "connection" {
+				if inConnection {
+					return nil, errors.New("a <connection> block starts inside another one")
+				}
 				inConnection = true
-				connProto, connPort = "", ""
+				connProto, connPort, connFirst = "", "", len(remotes)
 				out.WriteString("<connection>\n")
 				continue
 			}
 			var body []string
 			closed := false
 			for i++; i < len(lines); i++ {
-				l := strings.TrimSpace(lines[i])
-				if strings.EqualFold(l, "</"+tag+">") {
+				l := strings.ToLower(strings.TrimLeftFunc(lines[i], unicode.IsSpace))
+				// Like OpenVPN: a line that starts with the closing tag ends
+				// the block, whatever follows on it.
+				if strings.HasPrefix(l, "</"+tag+">") {
 					closed = true
 					break
+				}
+				// OpenVPN reads long lines in pieces, so a closing tag in the
+				// middle of one could end the block there and turn the rest
+				// into options.
+				if strings.Contains(l, "</"+tag+">") || strings.Contains(l, "connection>") {
+					return nil, fmt.Errorf("inline block <%s> contains a misplaced closing tag", tag)
 				}
 				body = append(body, strings.TrimRight(lines[i], " \t"))
 			}
 			if !closed {
 				return nil, fmt.Errorf("inline block <%s> is not closed", tag)
+			}
+			if tag != "auth-user-pass" && !ovpnBlocks[tag] {
+				if ovpnDangerous[tag] == "" {
+					warn("the <%s> block is not supported and was removed", tag)
+				}
+				continue
 			}
 			switch tag {
 			case "auth-user-pass":
@@ -215,11 +287,23 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 			if strings.Contains(strings.Join(body, "\n"), "ENCRYPTED") && (tag == "key" || tag == "pkcs12") {
 				cfg.NeedsKeyPassword = true
 			}
-			fmt.Fprintf(&out, "<%s>\n%s\n</%s>\n", tag, strings.Join(body, "\n"), tag)
+			dst := &out
+			if tag == "http-proxy-user-pass" {
+				dst = &tail // not allowed inside <connection>
+			}
+			fmt.Fprintf(dst, "<%s>\n%s\n</%s>\n", tag, strings.Join(body, "\n"), tag)
 			continue
 		}
-		if strings.EqualFold(raw, "</connection>") {
+		if strings.HasPrefix(strings.ToLower(raw), "</connection>") {
+			if !inConnection {
+				continue
+			}
 			inConnection = false
+			// "port" and "proto" apply to the whole block, wherever they are.
+			for i := connFirst; i < len(remotes); i++ {
+				remotes[i].port = cmp.Or(remotes[i].port, connPort)
+				remotes[i].proto = cmp.Or(remotes[i].proto, connProto)
+			}
 			out.WriteString("</connection>\n")
 			continue
 		}
@@ -228,12 +312,17 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 		if len(args) == 0 {
 			continue
 		}
-		opt := strings.ToLower(strings.TrimPrefix(args[0], "--"))
+		// "setenv opt X" is OpenVPN's way to write option X so that versions
+		// without it do not complain.
+		for len(args) > 2 && ovpnName(args[0]) == "setenv" && args[1] == "opt" {
+			args = args[2:]
+		}
+		opt := ovpnName(args[0])
 		args[0] = opt
 
-		if kind, bad := ovpnForbidden[opt]; bad {
-			switch kind {
-			case "script", "plugin":
+		if !ovpnAllowed[opt] {
+			switch ovpnDangerous[opt] {
+			case "script":
 				warn("the %q option was removed because running scripts or plugins is not allowed", opt)
 			case "unsupported":
 				warn("the %q option is not supported and was removed", opt)
@@ -242,6 +331,30 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 		}
 
 		switch opt {
+		case "setenv", "setenv-safe":
+			// Only values that are sent to the server matter to a client.
+			if len(args) < 2 || !ovpnClientEnv(args[1]) {
+				continue
+			}
+		case "providers":
+			// A provider name can be the path of a library.
+			args = slices.DeleteFunc(args, func(a string) bool {
+				return a != "providers" && a != "legacy" && a != "default"
+			})
+			if len(args) < 2 {
+				continue
+			}
+		case "socks-proxy":
+			// The third argument is a file whose content OpenVPN would send
+			// to the proxy.
+			if len(args) > 3 {
+				args = args[:3]
+				warn("the password file of %q was removed", opt)
+			}
+		case "verify-hash", "peer-fingerprint":
+			if len(args) < 2 {
+				continue
+			}
 		case "client":
 			isClient = true
 		case "pull":
@@ -258,8 +371,6 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 					args[1] = "tun"
 				}
 			}
-		case "dev-type":
-			continue
 		case "proto":
 			if len(args) > 1 {
 				if inConnection {
@@ -285,18 +396,14 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 			r := pendingRemote{host: args[1]}
 			if len(args) > 2 {
 				r.port = args[2]
-			} else if inConnection {
-				r.port = connPort
 			}
 			if len(args) > 3 {
 				r.proto = normProto(args[3])
-			} else if inConnection {
-				r.proto = connProto
 			}
 			remotes = append(remotes, r)
 		case "auth-user-pass":
 			authUserPass = true
-			if len(args) > 1 {
+			if len(args) > 1 && args[1] != "username-only" && args[1] != "[inline]" {
 				if lookup == nil {
 					return nil, fmt.Errorf("credentials file %q is referenced but not available", args[1])
 				}
@@ -328,7 +435,11 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 					if !ok {
 						return nil, fmt.Errorf("proxy credentials file %q was not found", args[3])
 					}
-					fmt.Fprintf(&out, "<http-proxy-user-pass>\n%s\n</http-proxy-user-pass>\n", strings.TrimSpace(normalizeText(string(data))))
+					body := strings.TrimSpace(normalizeText(string(data)))
+					if strings.Contains(body, "</") {
+						return nil, fmt.Errorf("proxy credentials file %q is not valid", args[3])
+					}
+					fmt.Fprintf(&tail, "<http-proxy-user-pass>\n%s\n</http-proxy-user-pass>\n", body)
 					args[3] = "file-inline"
 				}
 			}
@@ -339,8 +450,11 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 				return nil, fmt.Errorf("option %q needs a file", opt)
 			}
 			if args[1] == "[inline]" || args[1] == "file-inline" {
-				// Content comes from an inline block elsewhere in the file.
-				writeOVPNLine(&out, args)
+				// Old style: the content comes from an inline block elsewhere
+				// in the file, which is all OpenVPN needs today.
+				if (opt == "tls-auth" || opt == "secret") && len(args) > 2 {
+					writeOVPNLine(&out, []string{"key-direction", args[2]})
+				}
 				continue
 			}
 			if lookup == nil {
@@ -367,23 +481,25 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 			case "secret":
 				hasSecret = true
 			}
+			// The file ends up in the config: it must not close its own block.
+			if low := strings.ToLower(body); strings.Contains(low, "</"+opt+">") || strings.Contains(low, "connection>") {
+				return nil, fmt.Errorf("file %q (%s) is not valid", args[1], opt)
+			}
 			fmt.Fprintf(&out, "<%s>\n%s\n</%s>\n", opt, body, opt)
-			// Options with extra arguments after the file name (tls-auth key
-			// direction, crl-verify dir, secret direction) keep them.
-			if len(args) > 2 {
-				extra := append([]string{opt, "[inline]"}, args[2:]...)
-				if opt == "tls-auth" || opt == "secret" {
-					// "tls-auth file 1" -> inline block plus key-direction.
-					fmt.Fprintf(&out, "key-direction %s\n", args[2])
-					continue
-				}
-				writeOVPNLine(&out, extra)
+			if (opt == "tls-auth" || opt == "secret") && len(args) > 2 {
+				// "tls-auth file 1" -> inline block plus key-direction.
+				writeOVPNLine(&out, []string{"key-direction", args[2]})
 			}
 			continue
 		}
-		writeOVPNLine(&out, args)
+		if n := writeOVPNLine(&out, args); n > ovpnMaxLine {
+			return nil, fmt.Errorf("the %q line is too long", opt)
+		}
 	}
 
+	if inConnection {
+		return nil, errors.New("inline block <connection> is not closed")
+	}
 	if !isClient && !(hasTLSClient && hasPull) && !hasSecret {
 		return nil, errors.New("this OpenVPN file is not a client config (missing \"client\")")
 	}
@@ -415,11 +531,16 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 		out.WriteString("auth-user-pass\n")
 		cfg.NeedsCredentials = cfg.Username == "" || cfg.Password == ""
 	}
-	cfg.Text = out.String()
+	cfg.Text = out.String() + tail.String()
 	return cfg, nil
 }
 
-func writeOVPNLine(b *strings.Builder, args []string) {
+// ovpnMaxLine is the longest option line OpenVPN reads in one piece.
+const ovpnMaxLine = 254
+
+// writeOVPNLine writes one option and returns the length of its line.
+func writeOVPNLine(b *strings.Builder, args []string) int {
+	start := b.Len()
 	for i, a := range args {
 		if i > 0 {
 			b.WriteByte(' ')
@@ -429,6 +550,7 @@ func writeOVPNLine(b *strings.Builder, args []string) {
 		}
 	}
 	b.WriteByte('\n')
+	return b.Len() - start
 }
 
 // FileLookupFromMap builds a FileLookup over a set of files keyed by their
