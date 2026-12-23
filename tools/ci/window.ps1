@@ -1,6 +1,7 @@
 # Uses the window of the installed program the way a person (or a screen
 # reader) does: through UI Automation, with the real WebView2, the real
-# service and Windows' own file dialogs. Pictures go to $Shots.
+# service and Windows' own file dialogs. Pictures go to $Shots. It needs the first
+# start of the program and leaves it closed.
 param([string]$Exe = "$env:ProgramFiles\Green Ping Client\GreenPingClient.exe", [string]$Shots = "shots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
@@ -53,6 +54,7 @@ function See($text) {
 function Press($e) {
   $p = $null
   if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke() }
+  elseif ($e.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$p)) { $p.Expand() }
   elseif ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle() }
   else { $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
 }
@@ -156,6 +158,13 @@ $cmd = Wait-For "the start-up entry" { (Get-ItemProperty $run).GreenPingClient }
 if ($cmd -notlike "*GreenPingClient.exe*/minimized*") { throw "wrong start-up entry" }
 Press (Find $T::Button "اجرا همراه ویندوز")
 Wait-For "the start-up entry to go away" { -not (Get-ItemProperty $run).GreenPingClient } | Out-Null
+
+"delete the config"
+Press (Find $T::Button "کانفیگ‌ها")
+Press (Find $T::Button "گزینه‌ها")
+Press (Find $T::MenuItem "حذف")
+Press (Find $T::Button "باشه")
+Wait-For "the config to go away" { -not (All $root $T::Text | Where-Object { $_.Current.Name -like "*192.0.2.10*" }) } | Out-Null
 
 "close to the tray, and open again"
 Press (Find $T::Button "بستن (در کنار ساعت می‌ماند)")

@@ -116,6 +116,7 @@ jobs:
           mkdir e2e
           GOOS=windows go test -c -o e2e/installed.test.exe ./internal/e2e
           CGO_ENABLED=0 go build -o e2e/ovpnlab ./tools/ci/ovpnlab
+          cp tools/ci/window.ps1 e2e/
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-tools
@@ -175,7 +176,29 @@ jobs:
           if ((Get-Content "$env:ProgramData\Green Ping Client\upgrade-marker.txt") -ne "kept") { throw "data not taken over" }
           if (Test-Path "$env:ProgramData\WG Client") { throw "old data folder left behind" }
           pnputil /enum-drivers | Select-String -Pattern "ovpn-dco|tap0901" -Context 0,0
+      - name: Use the window like a person (import, backup, programs, start-up, tray)
+        id: window
+        shell: pwsh
+        run: e2e\window.ps1 -Shots shots
+      - name: Pictures of the window
+        if: always() && steps.window.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: shots/*.png
+      - name: Pictures in the log (temporary)
+        if: always() && steps.window.outcome != 'skipped'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem shots\*.png -ErrorAction SilentlyContinue) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $m = New-Object System.IO.MemoryStream
+            $img.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "SHOT $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray())
+          }
       - name: Prepare a Linux machine for OpenVPN servers (WSL)
+        if: success() || steps.window.outcome == 'failure'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -187,6 +210,7 @@ jobs:
           wsl -d lab -- apk add --no-cache openvpn
           wsl -d lab -- sh -c "cp e2e/ovpnlab /usr/bin/ovpnlab && chmod +x /usr/bin/ovpnlab"
       - name: Use the installed program (OpenVPN, AmneziaWG, split tunnel, kill switch)
+        if: success() || steps.window.outcome == 'failure'
         shell: pwsh
         run: |
           # The servers end with this step.
