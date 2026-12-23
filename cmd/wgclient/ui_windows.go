@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -72,13 +73,14 @@ func runWindowsUI() error {
 		},
 		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
 	})
+	size := fitWindow(workArea())
 	d.win = d.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
 		Title:            app.Name,
-		Width:            1180,
-		Height:           760,
-		MinWidth:         900,
-		MinHeight:        620,
+		Width:            size.width,
+		Height:           size.height,
+		MinWidth:         size.minWidth,
+		MinHeight:        size.minHeight,
 		Frameless:        true,
 		Hidden:           hidden,
 		BackgroundColour: application.NewRGB(6, 18, 12),
@@ -117,6 +119,27 @@ func runWindowsUI() error {
 		d.notify(mustJSON(map[string]any{"kind": "update", "data": map[string]string{"version": info.Latest}}))
 	})
 	return d.app.Run()
+}
+
+var (
+	user32                   = windows.NewLazySystemDLL("user32.dll")
+	procSystemParametersInfo = user32.NewProc("SystemParametersInfoW")
+	procGetDpiForSystem      = user32.NewProc("GetDpiForSystem")
+)
+
+// workArea is the size of the main screen without the taskbar, in pixels at
+// 100% scale; 0 when Windows does not tell.
+func workArea() (width, height int) {
+	const spiGetWorkArea = 0x30
+	var r windows.Rect
+	if ok, _, _ := procSystemParametersInfo.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&r)), 0); ok == 0 {
+		return 0, 0
+	}
+	dpi, _, _ := procGetDpiForSystem.Call()
+	if dpi == 0 {
+		return 0, 0
+	}
+	return int(r.Right-r.Left) * 96 / int(dpi), int(r.Bottom-r.Top) * 96 / int(dpi)
 }
 
 func hasArg(a string) bool {
