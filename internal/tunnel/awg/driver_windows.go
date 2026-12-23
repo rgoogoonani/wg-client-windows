@@ -20,6 +20,7 @@ import (
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
 	"github.com/rgoogoonani/wg-client-windows/internal/firewall"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
+	"github.com/rgoogoonani/wg-client-windows/internal/udpbind"
 	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
 
@@ -111,7 +112,7 @@ func StartFullTunnel(ctx context.Context, req *tunnel.Request) (*FullTunnel, err
 		}
 	}
 
-	t.bind = conn.NewDefaultBind()
+	t.bind = udpbind.New()
 	t.dev = device.NewDevice(nt, t.bind, NewLogger(logf, false))
 	if err := t.dev.IpcSet(cfg.ToUAPI(resolved)); err != nil {
 		return nil, tunnel.Fatalf(tunnel.CodeConfigInvalid, "the config was rejected: %v", err)

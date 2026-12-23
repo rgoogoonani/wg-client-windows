@@ -108,8 +108,8 @@ func main() {
 			log.Printf("kill switch holds the internet closed: %v", on)
 			return nil
 		},
-		Gateway:   func() (netip.Addr, error) { return netip.MustParseAddr(gatewayIP), nil },
-		Bypass:    func() gameping.Prober { return delayProber{gameping.DirectProber{}, delays} },
+		Gateway: func() (netip.Addr, error) { return netip.MustParseAddr(gatewayIP), nil },
+		Bypass:  func() gameping.Prober { return delayProber{gameping.DirectProber{}, delays} },
 		IPInfo: func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error) {
 			return "203.0.113.7", "DE", 0, nil
 		},

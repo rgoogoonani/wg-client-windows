@@ -16,6 +16,7 @@ import (
 
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
+	"github.com/rgoogoonani/wg-client-windows/internal/udpbind"
 )
 
 // NetTunnel is a complete AmneziaWG tunnel that runs in user space on a
@@ -44,7 +45,7 @@ type NetTunnel struct {
 
 // NetTunnelOptions customises NewNetTunnel.
 type NetTunnelOptions struct {
-	// Bind overrides the UDP bind (default conn.NewDefaultBind()).
+	// Bind overrides the UDP bind (default udpbind.New()).
 	Bind conn.Bind
 	// MTU overrides the config MTU.
 	MTU  int
@@ -82,7 +83,7 @@ func NewNetTunnel(ctx context.Context, cfg *config.WGConfig, opts NetTunnelOptio
 	}
 	bind := opts.Bind
 	if bind == nil {
-		bind = conn.NewDefaultBind()
+		bind = udpbind.New()
 	}
 	dev := device.NewDevice(tdev, bind, NewLogger(opts.Logf, opts.Verbose))
 	if err := dev.IpcSet(cfg.ToUAPI(resolved)); err != nil {

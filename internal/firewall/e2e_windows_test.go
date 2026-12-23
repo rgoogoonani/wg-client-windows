@@ -13,6 +13,7 @@ import (
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/udpbind"
 	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
 
@@ -73,7 +74,7 @@ func bindQuery(t *testing.T, server string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := conn.NewDefaultBind()
+	b := udpbind.New()
 	fns, _, err := b.Open(0)
 	if err != nil {
 		t.Fatal(err)
