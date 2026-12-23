@@ -48,6 +48,8 @@ type Options struct {
 	Auth bool
 	// Push lists options pushed to clients.
 	Push []string
+	// Extra are more config lines for the server.
+	Extra []string
 }
 
 func run(t testing.TB, args ...string) {
@@ -112,7 +114,7 @@ func Start(t testing.TB, o Options) *Server {
 	s.serveHTTP(t)
 
 	dir := t.TempDir()
-	so := ServerOptions{Port: s.Port, Proto: o.Proto, Subnet: fmt.Sprintf("10.98.%d.0 255.255.255.0", octet), Push: o.Push}
+	so := ServerOptions{Port: s.Port, Proto: o.Proto, Subnet: fmt.Sprintf("10.98.%d.0 255.255.255.0", octet), Push: o.Push, Extra: o.Extra}
 	if o.Auth {
 		expected := filepath.Join(dir, "expected")
 		if err := os.WriteFile(expected, []byte(s.User+"\n"+s.Password+"\n"), 0o600); err != nil {

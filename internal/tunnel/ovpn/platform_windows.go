@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,7 +22,9 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/config"
 	"github.com/rgoogoonani/wg-client-windows/internal/firewall"
+	"github.com/rgoogoonani/wg-client-windows/internal/serverdns"
 	"github.com/rgoogoonani/wg-client-windows/internal/split"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
@@ -46,6 +49,10 @@ var TestAdapterNames = []string{"Green Ping Client OpenVPN Test 1", "Green Ping 
 // connection: its network loses to every other route to the same place
 // (the real connection's server may hand out the same addresses).
 const probeMetric = 9000
+
+// tunnelMetric is the interface metric of the adapter of a connection that
+// carries everything: its DNS servers are asked first.
+const tunnelMetric = 3
 
 // FallbackDNS is used when a full-tunnel server pushes no DNS servers.
 var FallbackDNS = []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
@@ -212,11 +219,10 @@ func ensureAdapters(ctx context.Context, exe string, probe bool) (adapterKind, e
 }
 
 type winPlatform struct {
-	req       *tunnel.Request
-	exe       string
-	kinds     adapterKind
-	endpoints []netip.AddrPort
-	logf      func(string, ...any)
+	req   *tunnel.Request
+	exe   string
+	kinds adapterKind
+	logf  func(string, ...any)
 	// split: the split engine decides per app; OpenVPN adds no routes and
 	// the VPN is reached by binding sockets to its adapter.
 	split bool
@@ -226,9 +232,10 @@ type winPlatform struct {
 
 	mu       sync.Mutex
 	firewall bool
+	wasUp    bool
 	dnsLUID  winipcfg.LUID
 	routes   []addedRoute
-	// metricLUID is the adapter whose metric a test connection raised.
+	// metricLUID is the adapter whose metric was changed.
 	metricLUID winipcfg.LUID
 }
 
@@ -259,36 +266,96 @@ func (p *winPlatform) addRoute(luid winipcfg.LUID, dst netip.Prefix, nh netip.Ad
 	return nil
 }
 
-// routeToServers sends the VPN servers' addresses over the physical
-// network, so OpenVPN's own traffic never enters the capture adapter.
-func (p *winPlatform) routeToServers(endpoints []netip.AddrPort) {
+// routeToServer sends a VPN server's address over the physical network, so
+// OpenVPN's own traffic never enters the capture adapter or the tunnel. A
+// route left from another network (OpenVPN keeps its own while it
+// reconnects) is replaced.
+func (p *winPlatform) routeToServer(server netip.Addr) {
+	if !server.Is4() || server.IsLoopback() {
+		return
+	}
 	gw, _, idx, err := winnet.DefaultGateway4()
 	if err != nil {
-		p.logf("openvpn: no physical gateway for server routes: %v", err)
+		p.logf("openvpn: no physical gateway for the route to %s: %v", server, err)
 		return
 	}
 	luid, err := winipcfg.LUIDFromIndex(idx)
 	if err != nil {
 		return
 	}
-	for _, ep := range endpoints {
-		if !ep.Addr().Is4() {
-			continue
+	dst := netip.PrefixFrom(server, 32)
+	if rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET); err == nil {
+		for i := range rows {
+			r := &rows[i]
+			if r.DestinationPrefix.Prefix() == dst && (r.InterfaceLUID != luid || r.NextHop.Addr() != gw) {
+				_ = r.Delete()
+			}
 		}
-		if err := p.addRoute(luid, netip.PrefixFrom(ep.Addr(), 32), gw, 0); err != nil {
-			p.logf("openvpn: route to server %s: %v", ep.Addr(), err)
-		}
+	}
+	p.routes = slices.DeleteFunc(p.routes, func(r addedRoute) bool {
+		return r.dst == dst && (r.luid != luid || r.nh != gw)
+	})
+	if err := p.addRoute(luid, dst, gw, 0); err != nil {
+		p.logf("openvpn: route to server %s: %v", server, err)
+	}
+}
+
+// Server implements Platform: the address OpenVPN is about to use has to
+// be reachable around the tunnel and through the firewall, also after the
+// network or the server's address changed.
+func (p *winPlatform) Server(ep netip.AddrPort) {
+	if err := firewall.PermitServer(ep); err != nil {
+		p.logf("openvpn: permitting server %s: %v", ep, err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.split || p.probe || p.wasUp {
+		p.routeToServer(ep.Addr())
 	}
 }
 
 // SplitDialer reaches the internet through the OpenVPN adapter (split
-// mode on Windows).
+// mode on Windows). It implements awg.SplitVPN with the methods below.
 func (c *Conn) SplitDialer() split.Dialer {
 	p, ok := c.platform.(*winPlatform)
 	if !ok || !p.split {
 		return nil
 	}
 	return winnet.InterfaceDialer{Index: p.vpnIndex.Load}
+}
+
+// SplitPinger sends pings through the OpenVPN adapter.
+func (c *Conn) SplitPinger() split.Pinger {
+	p, ok := c.platform.(*winPlatform)
+	if !ok {
+		return nil
+	}
+	return winnet.InterfacePinger{Index: p.vpnIndex.Load}
+}
+
+// SplitDNS lists the server's IPv4 resolvers (nil: none announced).
+func (c *Conn) SplitDNS() []netip.AddrPort {
+	var out []netip.AddrPort
+	for _, a := range c.Info().DNS {
+		if a.Is4() {
+			out = append(out, netip.AddrPortFrom(a, 53))
+		}
+	}
+	return out
+}
+
+// SplitReach lists the networks behind the server when it announced only
+// some (nil: everything, also while that is not known).
+func (c *Conn) SplitReach() []netip.Prefix {
+	info := c.Info()
+	if info.RedirectGateway || len(info.Routes) == 0 {
+		return nil
+	}
+	reach := slices.Clone(info.Routes)
+	if info.RouteGateway.Is4() {
+		reach = append(reach, netip.PrefixFrom(info.RouteGateway, 32))
+	}
+	return reach
 }
 
 func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string, probe bool) (*winPlatform, error) {
@@ -300,30 +367,22 @@ func newWinPlatform(ctx context.Context, req *tunnel.Request, exe string, probe 
 	if p.logf == nil {
 		p.logf = func(string, ...any) {}
 	}
-	// Resolve the servers now, while DNS still works, so the kill switch
-	// can let OpenVPN reach any of them when it reconnects.
-	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	seen := map[netip.AddrPort]bool{}
-	for _, r := range req.Parsed.OVPN.Remotes {
-		var ips []netip.Addr
-		if ip, err := netip.ParseAddr(r.Host); err == nil {
-			ips = []netip.Addr{ip}
-		} else if found, err := net.DefaultResolver.LookupNetIP(rctx, "ip", r.Host); err == nil {
-			ips = found
-		}
-		for _, ip := range ips {
-			ap := netip.AddrPortFrom(ip.Unmap(), r.Port)
-			if !seen[ap] {
-				seen[ap] = true
-				p.endpoints = append(p.endpoints, ap)
+	if p.split || p.probe {
+		// A proxy is reached like a server, but OpenVPN does not announce it.
+		for _, o := range config.OVPNOptions(req.Parsed.OVPN.Text) {
+			if (o[0] != "http-proxy" && o[0] != "socks-proxy") || len(o) < 2 {
+				continue
+			}
+			rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			addrs, err := serverdns.Default.Lookup(rctx, o[1])
+			cancel()
+			if err != nil {
+				p.logf("openvpn: looking up the proxy %s: %v", o[1], err)
+			}
+			for _, a := range addrs {
+				p.routeToServer(a)
 			}
 		}
-	}
-	if p.split || p.probe {
-		p.mu.Lock()
-		p.routeToServers(p.endpoints)
-		p.mu.Unlock()
 	}
 	return p, nil
 }
@@ -346,8 +405,10 @@ func (p *winPlatform) Lines() []string {
 	}
 	if p.split {
 		// Routing is ours: OpenVPN adds no routes. The unused route line
-		// makes OpenVPN report the VPN gateway (route_vpn_gateway).
-		lines = append(lines, "route-noexec", "route 0.0.0.0 0.0.0.0 vpn_gateway 9000")
+		// makes OpenVPN report the VPN gateway (route_vpn_gateway). With
+		// redirect-gateway, "block-local" would block everything outside
+		// the VPN, which is what the split is for.
+		lines = append(lines, "route-noexec", "route 0.0.0.0 0.0.0.0 vpn_gateway 9000", `pull-filter ignore "redirect-gateway"`)
 	}
 	return lines
 }
@@ -358,46 +419,48 @@ func (p *winPlatform) Up(c *Conn, info UpInfo) error {
 	if p.probe {
 		return p.upProbe(info)
 	}
-	if luid, err := adapterLUID(info); err == nil {
-		// A test connection that ended without cleaning up (the service
-		// stopped) may have left this adapter's metric raised.
-		restoreMetric(luid)
-	}
-	if p.split {
-		return p.upSplit(info)
-	}
-	if !info.RedirectGateway {
-		// The server only routes some networks; the rest of the
-		// computer's traffic (and DNS) stays as it is.
-		p.logf("openvpn: the server routes only some networks; leaving DNS and firewall unchanged")
-		return nil
-	}
+	p.wasUp = true
 	luid, err := adapterLUID(info)
 	if err != nil {
 		return err
 	}
+	// A connection that ended without cleaning up (the service stopped)
+	// may have left this adapter's metric changed.
+	restoreMetric(luid)
+	if p.split {
+		return p.upSplit(info)
+	}
 	dns := info.DNS
+	if !info.RedirectGateway {
+		// The server only routes some networks; the rest of the
+		// computer's traffic stays as it is.
+		p.logf("openvpn: the server routes only some networks (DNS %v); leaving the firewall unchanged", dns)
+		return p.setDNS(luid, dns)
+	}
+	if custom := p.req.Settings.DNSServers(); len(custom) > 0 {
+		dns = custom
+	}
 	if len(dns) == 0 {
 		dns = FallbackDNS
-		if err := luid.SetDNS(windows.AF_INET, dns, nil); err != nil {
-			return fmt.Errorf("setting DNS: %w", err)
-		}
-		p.dnsLUID = luid
 	}
-	endpoints := append([]netip.AddrPort(nil), p.endpoints...)
-	if info.Remote.IsValid() {
-		endpoints = append(endpoints, info.Remote)
+	if err := p.setDNS(luid, dns); err != nil {
+		return err
 	}
+	// The other networks' DNS servers are blocked below. Windows should not
+	// ask them first and wait.
+	p.setMetric(luid, tunnelMetric)
 	s := p.req.Settings
 	fw := firewall.Options{
-		TunLUIDs:        []uint64{uint64(luid)},
-		BlockAll:        s.KillSwitch,
-		AllowLAN:        s.AllowLAN,
-		RestrictDNS:     true,
-		DNSServers:      dns,
-		PermitApps:      []string{p.exe},
-		PermitEndpoints: endpoints,
-		BlockIPv6:       s.BlockIPv6 && !info.RedirectIPv6,
+		TunLUIDs:    []uint64{uint64(luid)},
+		BlockAll:    s.KillSwitch,
+		AllowLAN:    s.AllowLAN,
+		RestrictDNS: true,
+		DNSServers:  dns,
+		PermitApps:  []string{p.exe},
+		BlockIPv6:   s.BlockIPv6 && !info.RedirectIPv6,
+	}
+	if info.Remote.IsValid() {
+		_ = firewall.PermitServer(info.Remote)
 	}
 	if err := firewall.Enable(fw); err != nil {
 		return fmt.Errorf("firewall rules: %w", err)
@@ -407,13 +470,39 @@ func (p *winPlatform) Up(c *Conn, info UpInfo) error {
 	return nil
 }
 
+// setDNS gives the VPN adapter its DNS servers.
+func (p *winPlatform) setDNS(luid winipcfg.LUID, dns []netip.Addr) error {
+	for _, family := range []winipcfg.AddressFamily{windows.AF_INET, windows.AF_INET6} {
+		var list []netip.Addr
+		for _, a := range dns {
+			if a.Is4() == (family == windows.AF_INET) {
+				list = append(list, a)
+			}
+		}
+		if len(list) == 0 && p.dnsLUID != luid {
+			continue
+		}
+		if err := luid.SetDNS(family, list, nil); err != nil {
+			if family == windows.AF_INET6 {
+				p.logf("openvpn: setting IPv6 DNS servers: %v", err)
+				continue
+			}
+			return fmt.Errorf("setting DNS: %w", err)
+		}
+	}
+	if len(dns) > 0 {
+		p.dnsLUID = luid
+	}
+	return nil
+}
+
 func (p *winPlatform) upSplit(info UpInfo) error {
 	luid, err := adapterLUID(info)
 	if err != nil {
 		return err
 	}
 	if info.Remote.IsValid() {
-		p.routeToServers([]netip.AddrPort{info.Remote})
+		p.routeToServer(info.Remote.Addr())
 	}
 	nh := netip.IPv4Unspecified()
 	if info.RouteGateway.Is4() {
@@ -440,23 +529,30 @@ func (p *winPlatform) upProbe(info UpInfo) error {
 	if err != nil {
 		return err
 	}
-	if iface, err := luid.IPInterface(windows.AF_INET); err == nil && (iface.UseAutomaticMetric || iface.Metric != probeMetric) {
-		iface.UseAutomaticMetric = false
-		iface.Metric = probeMetric
-		if err := iface.Set(); err != nil {
-			p.logf("openvpn test: raising the adapter metric: %v", err)
-		} else {
-			p.metricLUID = luid
-		}
-	}
+	p.setMetric(luid, probeMetric)
 	return p.upSplit(info)
 }
 
-// restoreMetric gives an adapter its automatic metric back if a test
-// connection raised it.
+func (p *winPlatform) setMetric(luid winipcfg.LUID, metric uint32) {
+	iface, err := luid.IPInterface(windows.AF_INET)
+	if err != nil {
+		p.logf("openvpn: reading the adapter metric: %v", err)
+		return
+	}
+	iface.UseAutomaticMetric = false
+	iface.Metric = metric
+	if err := iface.Set(); err != nil {
+		p.logf("openvpn: setting the adapter metric: %v", err)
+		return
+	}
+	p.metricLUID = luid
+}
+
+// restoreMetric gives an adapter its automatic metric back if setMetric
+// changed it.
 func restoreMetric(luid winipcfg.LUID) {
 	iface, err := luid.IPInterface(windows.AF_INET)
-	if err != nil || iface.UseAutomaticMetric || iface.Metric != probeMetric {
+	if err != nil || iface.UseAutomaticMetric || iface.Metric != probeMetric && iface.Metric != tunnelMetric {
 		return
 	}
 	iface.UseAutomaticMetric = true
@@ -514,6 +610,7 @@ func (p *winPlatform) Close() {
 	}
 	if p.dnsLUID != 0 {
 		_ = p.dnsLUID.FlushDNS(windows.AF_INET)
+		_ = p.dnsLUID.FlushDNS(windows.AF_INET6)
 		p.dnsLUID = 0
 	}
 	winnet.FlushDNSCache()

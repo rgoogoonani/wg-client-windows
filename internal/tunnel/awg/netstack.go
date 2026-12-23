@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
@@ -29,12 +30,16 @@ type NetTunnel struct {
 	tnet *netstack.Net
 	bind conn.Bind
 	logf func(string, ...any)
+	// rebound pins new sockets to the right network (may be nil).
+	rebound func(conn.Bind)
 
-	mu       sync.Mutex
+	refresh  sync.Mutex // held while refreshing; guards resolved
 	resolved map[int]netip.AddrPort
-	done     chan struct{}
-	closed   bool
-	err      error
+
+	mu     sync.Mutex
+	done   chan struct{}
+	closed bool
+	err    error
 }
 
 // NetTunnelOptions customises NewNetTunnel.
@@ -49,6 +54,8 @@ type NetTunnelOptions struct {
 	// AfterUp is called with the bind once the device is up (e.g. to bind
 	// its socket to the physical interface on Windows).
 	AfterUp func(conn.Bind)
+	// Rebound is called after Refresh opened new sockets.
+	Rebound func(conn.Bind)
 }
 
 // NewNetTunnel resolves endpoints and starts a user space tunnel.
@@ -89,7 +96,7 @@ func NewNetTunnel(ctx context.Context, cfg *config.WGConfig, opts NetTunnelOptio
 	if opts.AfterUp != nil {
 		opts.AfterUp(bind)
 	}
-	t := &NetTunnel{cfg: cfg, dev: dev, tnet: tnet, bind: bind, logf: opts.Logf, resolved: resolved, done: make(chan struct{})}
+	t := &NetTunnel{cfg: cfg, dev: dev, tnet: tnet, bind: bind, logf: opts.Logf, rebound: opts.Rebound, resolved: resolved, done: make(chan struct{})}
 	go func() {
 		<-dev.Wait()
 		t.mu.Lock()
@@ -100,6 +107,39 @@ func NewNetTunnel(ctx context.Context, cfg *config.WGConfig, opts NetTunnelOptio
 		close(t.done)
 	}()
 	return t, nil
+}
+
+// StackDialer opens connections through a tunnel's private network stack
+// for the split engine.
+type StackDialer struct {
+	Net *netstack.Net
+	// Addr is the tunnel's own IPv4 address.
+	Addr netip.Addr
+}
+
+// DialContext implements split.Dialer.
+func (d StackDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.Net.DialContext(ctx, network, addr)
+}
+
+// ListenPacket implements split.PacketDialer.
+func (d StackDialer) ListenPacket(context.Context) (net.PacketConn, error) {
+	if !d.Addr.Is4() {
+		return nil, errors.New("the tunnel has no IPv4 address")
+	}
+	return d.Net.ListenUDPAddrPort(netip.AddrPortFrom(d.Addr, 0))
+}
+
+// Dialer returns the split engine's way into the tunnel.
+func (t *NetTunnel) Dialer() StackDialer {
+	d := StackDialer{Net: t.tnet}
+	for _, p := range t.cfg.Interface.Addresses {
+		if p.Addr().Is4() {
+			d.Addr = p.Addr()
+			break
+		}
+	}
+	return d
 }
 
 // Net exposes the private network stack.
@@ -140,22 +180,19 @@ func (t *NetTunnel) Err() error {
 	return t.err
 }
 
-// Refresh re-resolves endpoint names and updates the device if they changed.
+// Refresh implements tunnel.Conn.
 func (t *NetTunnel) Refresh() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15e9)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	resolved, err := ResolvePeers(ctx, t.cfg)
-	if err != nil {
-		return err
-	}
-	t.mu.Lock()
-	changed := endpointsChanged(t.resolved, resolved)
+	t.refresh.Lock()
+	defer t.refresh.Unlock()
+	resolved, err := refreshEndpoints(ctx, t.dev, t.cfg, t.resolved, func() {
+		if t.rebound != nil {
+			t.rebound(t.bind)
+		}
+	})
 	t.resolved = resolved
-	t.mu.Unlock()
-	if !changed {
-		return nil
-	}
-	return t.dev.IpcSet(endpointUAPI(t.cfg, resolved))
+	return err
 }
 
 // DialContext dials through the tunnel. Host names are resolved with the

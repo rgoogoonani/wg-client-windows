@@ -5,13 +5,10 @@ package awg
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
@@ -44,11 +41,13 @@ type FullTunnel struct {
 	boundIdx       atomic.Uint32 // physical interface of the encrypted IPv4 socket
 	diag           *diag
 
-	mu       sync.Mutex
+	refresh  sync.Mutex // held while refreshing; guards resolved
 	resolved map[int]netip.AddrPort
-	done     chan struct{}
-	err      error
-	closed   bool
+
+	mu     sync.Mutex
+	done   chan struct{}
+	err    error
+	closed bool
 }
 
 func createWintun(name string, mtu int) (*tun.NativeTun, error) {
@@ -227,39 +226,20 @@ func (t *FullTunnel) Err() error {
 	return t.err
 }
 
-// physicalDialer returns a dialer whose sockets bypass the tunnel.
-func (t *FullTunnel) physicalDialer() *net.Dialer {
-	return &net.Dialer{Timeout: 5 * time.Second, Control: func(network, address string, c syscall.RawConn) error {
-		return BindToDefaultInterface(network, c, t.luid)
-	}}
-}
-
-// Refresh re-resolves server names (over the physical network) and updates
-// endpoints that changed.
+// Refresh implements tunnel.Conn.
 func (t *FullTunnel) Refresh() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{DialContext: t.physicalDialer().DialContext}}
-	resolved := map[int]netip.AddrPort{}
-	for i, p := range t.cfg.Peers {
-		if p.Endpoint.IsEmpty() {
-			continue
+	t.refresh.Lock()
+	defer t.refresh.Unlock()
+	resolved, err := refreshEndpoints(ctx, t.dev, t.cfg, t.resolved, func() {
+		if b, ok := t.bind.(conn.BindSocketToInterface); ok {
+			t.rebind(b, windows.AF_INET)
+			t.rebind(b, windows.AF_INET6)
 		}
-		a, err := ResolveVia(ctx, p.Endpoint.Host, client)
-		if err != nil {
-			return err
-		}
-		resolved[i] = netip.AddrPortFrom(a, p.Endpoint.Port)
-	}
-	t.mu.Lock()
-	changed := endpointsChanged(t.resolved, resolved)
+	})
 	t.resolved = resolved
-	t.mu.Unlock()
-	if !changed {
-		return nil
-	}
-	t.logf("server address changed, updating endpoints")
-	return t.dev.IpcSet(endpointUAPI(t.cfg, resolved))
+	return err
 }
 
 // DialContext implements tunnel.Conn: routing sends it through the tunnel.
@@ -281,32 +261,6 @@ func (t *FullTunnel) Close() error {
 	return nil
 }
 
-// BindToDefaultInterface sets IP_UNICAST_IF on a socket so it uses the best
-// physical interface instead of our tunnels.
-func BindToDefaultInterface(network string, c syscall.RawConn, exclude ...winipcfg.LUID) error {
-	family := winipcfg.AddressFamily(windows.AF_INET)
-	if len(network) > 0 && network[len(network)-1] == '6' {
-		family = windows.AF_INET6
-	}
-	idx, _, err := winnet.DefaultInterface(family, exclude...)
-	if err != nil || idx == 0 {
-		return fmt.Errorf("no physical network available")
-	}
-	var serr error
-	err = c.Control(func(fd uintptr) {
-		serr = SetUnicastInterface(windows.Handle(fd), family, idx)
-	})
-	if err != nil {
-		return err
-	}
-	return serr
-}
-
-// SetUnicastInterface binds a socket to an interface index.
-func SetUnicastInterface(s windows.Handle, family winipcfg.AddressFamily, index uint32) error {
-	return winnet.SetUnicastInterface(s, family, index)
-}
-
 var _ tunnel.Conn = (*FullTunnel)(nil)
 
 // TunnelAddr returns the IPv4 address of the tunnel; probes sourced from it
@@ -320,15 +274,6 @@ func (t *FullTunnel) TunnelAddr() netip.Addr {
 	return netip.Addr{}
 }
 
-// OwnAdapterLUID returns the LUID of this app's adapter (0 when absent).
-func OwnAdapterLUID() winipcfg.LUID {
-	luid, err := winipcfg.LUIDFromGUID(winnet.GUIDFor(AdapterName))
-	if err != nil {
-		return 0
-	}
-	return luid
-}
-
 // PinToPhysical keeps a bind's sockets on the physical network (used by
 // temporary test tunnels while the main tunnel owns the default route).
 func PinToPhysical(b conn.Bind) {
@@ -336,10 +281,10 @@ func PinToPhysical(b conn.Bind) {
 	if !ok {
 		return
 	}
-	if idx, _, err := winnet.DefaultInterface(windows.AF_INET, OwnAdapterLUID()); err == nil && idx != 0 {
+	if idx, _, err := winnet.DefaultInterface(windows.AF_INET); err == nil && idx != 0 {
 		_ = binder.BindSocketToInterface4(idx, false)
 	}
-	if idx, _, err := winnet.DefaultInterface(windows.AF_INET6, OwnAdapterLUID()); err == nil && idx != 0 {
+	if idx, _, err := winnet.DefaultInterface(windows.AF_INET6); err == nil && idx != 0 {
 		_ = binder.BindSocketToInterface6(idx, false)
 	}
 }

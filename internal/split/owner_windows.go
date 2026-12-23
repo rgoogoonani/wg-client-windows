@@ -3,7 +3,6 @@
 package split
 
 import (
-	"encoding/binary"
 	"net/netip"
 	"sync"
 	"time"
@@ -37,72 +36,32 @@ type pathEntry struct {
 // NewWindowsOwner creates an owner lookup.
 func NewWindowsOwner() *WindowsOwner { return &WindowsOwner{paths: map[uint32]pathEntry{}} }
 
-func table(proc *windows.LazyProc, class uintptr) []byte {
+func table(proc *windows.LazyProc, family, class uintptr) []byte {
 	size := uint32(64 << 10)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 6; i++ {
 		buf := make([]byte, size)
-		r, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, windows.AF_INET, class, 0)
+		r, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, family, class, 0)
 		if r == 0 {
 			return buf[:size]
 		}
 		if r != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
 			return nil
 		}
-		size += 16 << 10
+		size += 64 << 10 // more sockets may open meanwhile
 	}
 	return nil
 }
 
-func portOf(v uint32) uint16 { return uint16(v>>8&0xff) | uint16(v&0xff)<<8 }
-
-func addrOf4(v uint32) netip.Addr {
-	var b [4]byte
-	binary.LittleEndian.PutUint32(b[:], v)
-	return netip.AddrFrom4(b)
-}
-
-// pidFor scans a table for the socket bound to local.
+// pidFor finds the process whose socket is bound to local.
 func pidFor(network string, local netip.AddrPort) (uint32, bool) {
-	var (
-		buf     []byte
-		rowSize int
-		pidOff  int
-	)
+	proc, class, v4, v6 := procGetExtendedUdpTable, uintptr(udpTableOwnerPID), udp4Rows, udp6Rows
 	if network == "tcp" {
-		buf, rowSize, pidOff = table(procGetExtendedTcpTable, tcpTableOwnerPIDAll), 24, 20
-	} else {
-		buf, rowSize, pidOff = table(procGetExtendedUdpTable, udpTableOwnerPID), 12, 8
+		proc, class, v4, v6 = procGetExtendedTcpTable, tcpTableOwnerPIDAll, tcp4Rows, tcp6Rows
 	}
-	if len(buf) < 4 {
-		return 0, false
+	if pid, ok := ownerIn(table(proc, windows.AF_INET, class), v4, local); ok {
+		return pid, true
 	}
-	n := int(binary.LittleEndian.Uint32(buf))
-	addrOff, portOff := 4, 8
-	if network == "tcp" {
-		addrOff, portOff = 4, 8 // after dwState
-	} else {
-		addrOff, portOff = 0, 4
-	}
-	var wildcard uint32
-	found := false
-	for i := 0; i < n; i++ {
-		row := buf[4+i*rowSize:]
-		if len(row) < rowSize {
-			break
-		}
-		if portOf(binary.LittleEndian.Uint32(row[portOff:])) != local.Port() {
-			continue
-		}
-		pid := binary.LittleEndian.Uint32(row[pidOff:])
-		a := addrOf4(binary.LittleEndian.Uint32(row[addrOff:]))
-		if a == local.Addr() {
-			return pid, true
-		}
-		if a.IsUnspecified() && !found {
-			wildcard, found = pid, true
-		}
-	}
-	return wildcard, found
+	return ownerIn(table(proc, windows.AF_INET6, class), v6, local)
 }
 
 // Lookup implements Owner.

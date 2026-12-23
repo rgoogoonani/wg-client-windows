@@ -8,8 +8,6 @@
 package firewall
 
 import (
-	"errors"
-	"net/netip"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -22,8 +20,6 @@ type baseObjects struct {
 	provider windows.GUID
 	filters  windows.GUID
 }
-
-var wfpSession uintptr
 
 func createWfpSession() (uintptr, error) {
 	sessionDisplayData, err := createWtFwpmDisplayData0("Green Ping Client", "Green Ping Client dynamic session")
@@ -99,92 +95,4 @@ func registerBaseObjects(session uintptr) (*baseObjects, error) {
 	}
 
 	return bo, nil
-}
-
-func EnableFirewall(luid uint64, doNotRestrict bool, restrictToDNSServers []netip.Addr) error {
-	if wfpSession != 0 {
-		return errors.New("The firewall has already been enabled")
-	}
-
-	session, err := createWfpSession()
-	if err != nil {
-		return wrapErr(err)
-	}
-
-	objectInstaller := func(session uintptr) error {
-		baseObjects, err := registerBaseObjects(session)
-		if err != nil {
-			return wrapErr(err)
-		}
-
-		err = permitWireGuardService(session, baseObjects, 15)
-		if err != nil {
-			return wrapErr(err)
-		}
-
-		if !doNotRestrict {
-			if len(restrictToDNSServers) > 0 {
-				err = blockDNS(restrictToDNSServers, session, baseObjects, 15, 14)
-				if err != nil {
-					return wrapErr(err)
-				}
-			}
-
-			err = permitLoopback(session, baseObjects, 13)
-			if err != nil {
-				return wrapErr(err)
-			}
-
-			err = permitTunInterface(session, baseObjects, 12, luid)
-			if err != nil {
-				return wrapErr(err)
-			}
-
-			err = permitDHCPIPv4(session, baseObjects, 12)
-			if err != nil {
-				return wrapErr(err)
-			}
-
-			err = permitDHCPIPv6(session, baseObjects, 12)
-			if err != nil {
-				return wrapErr(err)
-			}
-
-			err = permitNdp(session, baseObjects, 12)
-			if err != nil {
-				return wrapErr(err)
-			}
-
-			/* TODO: actually evaluate if this does anything and if we need this. It's layer 2; our other rules are layer 3.
-			 *  In other words, if somebody complains, try enabling it. For now, keep it off.
-			err = permitHyperV(session, baseObjects, 12)
-			if err != nil {
-				return wrapErr(err)
-			}
-			*/
-
-			err = blockAll(session, baseObjects, 0)
-			if err != nil {
-				return wrapErr(err)
-			}
-		}
-
-		return nil
-	}
-
-	err = runTransaction(session, objectInstaller)
-	if err != nil {
-		fwpmEngineClose0(session)
-		return wrapErr(err)
-	}
-
-	wfpSession = session
-	return nil
-}
-
-func DisableFirewall() {
-	if wfpSession != 0 {
-		fwpmEngineClose0(wfpSession)
-		wfpSession = 0
-	}
 }

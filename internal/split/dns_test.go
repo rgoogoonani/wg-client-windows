@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -92,8 +93,8 @@ func TestDNSFallsBackDirectWhenOnlySomeAppsUseTheVPN(t *testing.T) {
 	want := netip.MustParseAddr("203.0.113.9")
 	e := &Engine{opts: Options{VPN: failDialer{}, Direct: &net.Dialer{}, Logf: t.Logf}}
 	d := newDNSProxy(e, DNSConfig{
-		VPN:    []netip.AddrPort{netip.MustParseAddrPort("10.99.0.1:53")},
-		Direct: []netip.AddrPort{localDNS(t, want)},
+		VPN:    Servers(netip.MustParseAddrPort("10.99.0.1:53")),
+		Direct: Servers(localDNS(t, want)),
 	})
 
 	e.rules.Store(&Rules{Mode: store.SplitInclude})
@@ -105,5 +106,115 @@ func TestDNSFallsBackDirectWhenOnlySomeAppsUseTheVPN(t *testing.T) {
 	e.rules.Store(&Rules{Mode: store.SplitOff})
 	if got, rc := answerA(t, d.answer(query(t, "example.com."), false)); got.IsValid() || rc != dnsmessage.RCodeServerFailure {
 		t.Fatalf("all programs: got %v (rcode %v), want SERVFAIL", got, rc)
+	}
+}
+
+// hangDialer accepts everything and never answers, like a tunnel whose
+// server is gone.
+type hangDialer struct{}
+
+func (hangDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	if network == "tcp" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	a, b := net.Pipe()
+	go func() {
+		buf := make([]byte, 2000)
+		for {
+			if _, err := b.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	return a, nil
+}
+
+func quickDNS(t *testing.T) {
+	a, b, c := dnsTimeout, dnsNext, dnsPatience
+	dnsTimeout, dnsNext, dnsPatience = 2*time.Second, 100*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() { dnsTimeout, dnsNext, dnsPatience = a, b, c })
+}
+
+func TestDNSDeadTunnelDoesNotDelayOtherPrograms(t *testing.T) {
+	quickDNS(t)
+	want := netip.MustParseAddr("203.0.113.9")
+	e := &Engine{opts: Options{VPN: hangDialer{}, Direct: &net.Dialer{}, Logf: t.Logf}}
+	d := newDNSProxy(e, DNSConfig{VPN: Servers(netip.MustParseAddrPort("10.99.0.1:53")), Direct: Servers(localDNS(t, want))})
+	e.rules.Store(&Rules{Mode: store.SplitInclude})
+	start := time.Now()
+	if got, _ := answerA(t, d.answer(query(t, "example.com."), false)); got != want {
+		t.Fatalf("got %v, want the direct answer", got)
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Errorf("the answer took %v", el)
+	}
+	// Once the tunnel is known to be dead, names do not wait for it.
+	for end := time.Now().Add(5 * time.Second); !d.vpnFailing.Load() && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	}
+	start = time.Now()
+	if got, _ := answerA(t, d.answer(query(t, "example.org."), false)); got != want {
+		t.Fatalf("got %v, want the direct answer", got)
+	}
+	if el := time.Since(start); el > 100*time.Millisecond {
+		t.Errorf("with a dead tunnel the answer took %v", el)
+	}
+}
+
+func TestDNSPrefersTheVPNsAnswer(t *testing.T) {
+	want := netip.MustParseAddr("203.0.113.1")
+	e := &Engine{opts: Options{VPN: &net.Dialer{}, Direct: &net.Dialer{}, Logf: t.Logf}}
+	d := newDNSProxy(e, DNSConfig{VPN: Servers(localDNS(t, want)), Direct: Servers(localDNS(t, netip.MustParseAddr("10.10.34.35")))})
+	e.rules.Store(&Rules{Mode: store.SplitInclude})
+	if got, _ := answerA(t, d.answer(query(t, "discord.com."), false)); got != want {
+		t.Fatalf("got %v, want the VPN's answer", got)
+	}
+}
+
+func TestDNSTriesTheNextServerSoon(t *testing.T) {
+	quickDNS(t)
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	want := netip.MustParseAddr("203.0.113.2")
+	e := &Engine{opts: Options{VPN: &net.Dialer{}, Direct: failDialer{}, Logf: t.Logf}}
+	d := newDNSProxy(e, DNSConfig{VPN: Servers(netip.MustParseAddrPort(silent.LocalAddr().String()), localDNS(t, want))})
+	e.rules.Store(&Rules{Mode: store.SplitOff})
+	start := time.Now()
+	if got, _ := answerA(t, d.answer(query(t, "example.com."), false)); got != want {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if el := time.Since(start); el > time.Second {
+		t.Errorf("took %v", el)
+	}
+}
+
+func TestDNSWithoutServersInTheTunnelAsksDirectly(t *testing.T) {
+	want := netip.MustParseAddr("203.0.113.3")
+	e := &Engine{opts: Options{VPN: failDialer{}, Direct: &net.Dialer{}, Logf: t.Logf}}
+	d := newDNSProxy(e, DNSConfig{VPN: Servers(), Direct: Servers(localDNS(t, want)), NoIPv6: true})
+	e.rules.Store(&Rules{Mode: store.SplitOff})
+	if got, _ := answerA(t, d.answer(query(t, "example.com."), false)); got != want {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	// IPv6 is not carried: "no address" at once instead of a dead end.
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 9})
+	b.StartQuestions()
+	b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("example.com."), Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET})
+	q, _ := b.Finish()
+	if got, rc := answerA(t, d.answer(q, false)); got.IsValid() || rc != dnsmessage.RCodeSuccess {
+		t.Errorf("AAAA: %v %v", got, rc)
+	}
+}
+
+func TestLookupVPN(t *testing.T) {
+	want := netip.MustParseAddr("203.0.113.4")
+	e := &Engine{opts: Options{VPN: &net.Dialer{}, Direct: failDialer{}, Logf: t.Logf}}
+	e.dns = newDNSProxy(e, DNSConfig{VPN: Servers(localDNS(t, want))})
+	got, err := e.LookupVPN(context.Background(), "server.example")
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("got %v, %v", got, err)
 	}
 }

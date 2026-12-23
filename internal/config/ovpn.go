@@ -574,3 +574,44 @@ func FileLookupFromMap(files map[string][]byte, baseDir string) FileLookup {
 		return nil, false
 	}
 }
+
+// OVPNOptions returns the options of a sanitized config, one per line,
+// without its inline blocks.
+func OVPNOptions(text string) [][]string {
+	var out [][]string
+	FilterOVPN(text, func(args []string) bool {
+		out = append(out, args)
+		return true
+	})
+	return out
+}
+
+// FilterOVPN returns a sanitized config without the options keep refuses.
+// Inline blocks such as <ca> stay as they are; the options within
+// <connection> blocks are filtered too.
+func FilterOVPN(text string, keep func(args []string) bool) string {
+	var b strings.Builder
+	inline := ""
+	for _, line := range strings.SplitAfter(text, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case inline != "":
+			if strings.HasPrefix(strings.ToLower(t), "</"+inline+">") {
+				inline = ""
+			}
+		case strings.HasPrefix(t, "<"):
+			if name := strings.ToLower(strings.Trim(t, "</>")); name != "connection" && !strings.HasPrefix(t, "</") {
+				inline = name
+			}
+		default:
+			if args := splitOVPNArgs(t); len(args) > 0 {
+				args[0] = ovpnName(args[0])
+				if !keep(args) {
+					continue
+				}
+			}
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}

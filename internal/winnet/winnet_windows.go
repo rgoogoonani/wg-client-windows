@@ -234,7 +234,7 @@ func Flush(luid winipcfg.LUID) {
 }
 
 // DefaultInterface returns the interface with the best default route,
-// ignoring the given LUIDs (our own tunnels). Index 0 means none.
+// ignoring this app's adapters and the given LUIDs. Index 0 means none.
 func DefaultInterface(family winipcfg.AddressFamily, exclude ...winipcfg.LUID) (uint32, winipcfg.LUID, error) {
 	r, err := winipcfg.GetIPForwardTable2(family)
 	if err != nil {
@@ -251,8 +251,7 @@ func DefaultInterface(family winipcfg.AddressFamily, exclude ...winipcfg.LUID) (
 		if r[i].DestinationPrefix.PrefixLength != 0 || skip[r[i].InterfaceLUID] {
 			continue
 		}
-		ifrow, err := r[i].InterfaceLUID.Interface()
-		if err != nil || ifrow.OperStatus != winipcfg.IfOperStatusUp {
+		if !physicalRoute(&r[i]) {
 			continue
 		}
 		iface, err := r[i].InterfaceLUID.IPInterface(family)
@@ -361,15 +360,16 @@ func GUIDFor(name string) *windows.GUID {
 	return g
 }
 
-// DefaultGateway4 returns the IPv4 default gateway with the lowest metric
-// (routes without a next hop, such as VPN adapters, are skipped), the local
-// address on that interface and its index.
+// DefaultGateway4 returns the physical network's IPv4 default gateway with
+// the lowest metric, the local address on that interface and its index.
+// Routes without a next hop are used only when there is no other (a modem
+// dialled from this computer, PPPoE or mobile); gw is then 0.0.0.0.
 func DefaultGateway4() (gw, local netip.Addr, index uint32, err error) {
 	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
 		return gw, local, 0, err
 	}
-	lowest := ^uint32(0)
+	lowest := ^uint64(0)
 	var luid winipcfg.LUID
 	for i := range rows {
 		r := &rows[i]
@@ -377,18 +377,18 @@ func DefaultGateway4() (gw, local netip.Addr, index uint32, err error) {
 			continue
 		}
 		nh := r.NextHop.Addr()
-		if !nh.IsValid() || nh.IsUnspecified() {
-			continue
-		}
-		ifrow, err := r.InterfaceLUID.Interface()
-		if err != nil || ifrow.OperStatus != winipcfg.IfOperStatusUp {
+		if !nh.IsValid() || !physicalRoute(r) {
 			continue
 		}
 		iface, err := r.InterfaceLUID.IPInterface(windows.AF_INET)
 		if err != nil {
 			continue
 		}
-		if m := r.Metric + iface.Metric; m < lowest {
+		m := uint64(r.Metric + iface.Metric)
+		if nh.IsUnspecified() {
+			m += 1 << 32
+		}
+		if m < lowest {
 			lowest, gw, index, luid = m, nh, r.InterfaceIndex, r.InterfaceLUID
 		}
 	}

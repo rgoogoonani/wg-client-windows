@@ -78,3 +78,20 @@ func TestRulesDecide(t *testing.T) {
 		t.Fatal("expired entries must not bypass")
 	}
 }
+
+// A config that carries only some networks: the rest must not disappear
+// into the tunnel.
+func TestRulesReach(t *testing.T) {
+	reach := NewPrefixSet([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	r := &Rules{Mode: store.SplitOff, Reach: func() *PrefixSet { return reach }}
+	if got := r.Decide(App{}, false, netip.MustParseAddr("10.1.2.3"), nil); got != RouteVPN {
+		t.Errorf("inside: %v", got)
+	}
+	if got := r.Decide(App{}, false, netip.MustParseAddr("8.8.8.8"), nil); got != RouteDirect {
+		t.Errorf("outside: %v", got)
+	}
+	reach = nil
+	if got := r.Decide(App{}, false, netip.MustParseAddr("8.8.8.8"), nil); got != RouteVPN {
+		t.Errorf("no limit: %v", got)
+	}
+}

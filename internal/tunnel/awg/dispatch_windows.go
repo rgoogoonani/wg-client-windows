@@ -6,7 +6,6 @@ import (
 	"context"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
-	"github.com/rgoogoonani/wg-client-windows/internal/split"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 )
 
@@ -30,16 +29,12 @@ func (d *WindowsDriver) Connect(ctx context.Context, req *tunnel.Request) (tunne
 		if err != nil || !NeedsSplit(req) {
 			return conn, err
 		}
-		sd, ok := conn.(interface{ SplitDialer() split.Dialer })
-		var dialer split.Dialer
-		if ok {
-			dialer = sd.SplitDialer()
-		}
-		if dialer == nil {
+		vpn, ok := conn.(SplitVPN)
+		if !ok {
 			conn.Close()
 			return nil, tunnel.Fatalf(tunnel.CodeTunnelFailed, "per-app routing is not available for this OpenVPN connection")
 		}
-		st, err := StartSplitWith(req, conn, dialer, nil, OpenVPNSplitMTU)
+		st, err := StartSplitWith(req, vpn, OpenVPNSplitMTU)
 		if err != nil {
 			conn.Close()
 			return nil, err

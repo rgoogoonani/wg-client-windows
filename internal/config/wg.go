@@ -162,20 +162,39 @@ func (c *WGConfig) Protocol() Protocol {
 	return ProtoWireGuard
 }
 
-// HasDefaultRoute reports whether any peer routes all IPv4 or IPv6 traffic.
+// HasDefaultRoute reports whether the peers route all IPv4 or IPv6
+// traffic, as one range (0.0.0.0/0) or as several that add up to it (the
+// common 0.0.0.0/1 with 128.0.0.0/1).
 func (c *WGConfig) HasDefaultRoute() (v4, v6 bool) {
+	var ranges []netip.Prefix
 	for _, p := range c.Peers {
-		for _, a := range p.AllowedIPs {
-			if a.Bits() == 0 {
-				if a.Addr().Is4() {
-					v4 = true
-				} else {
-					v6 = true
-				}
-			}
-		}
+		ranges = append(ranges, p.AllowedIPs...)
 	}
-	return
+	return Covers(ranges, netip.MustParsePrefix("0.0.0.0/0")), Covers(ranges, netip.MustParsePrefix("::/0"))
+}
+
+// Covers reports whether the ranges together contain all of p.
+func Covers(ranges []netip.Prefix, p netip.Prefix) bool {
+	var inside []netip.Prefix
+	for _, r := range ranges {
+		if r.Addr().Is4() != p.Addr().Is4() || !r.Overlaps(p) {
+			continue
+		}
+		if r.Bits() <= p.Bits() {
+			return true
+		}
+		inside = append(inside, r)
+	}
+	if len(inside) == 0 {
+		return false
+	}
+	// Both halves have to be covered.
+	bits := p.Bits() + 1
+	low := netip.PrefixFrom(p.Addr(), bits)
+	half := p.Addr().AsSlice()
+	half[p.Bits()/8] |= 1 << (7 - p.Bits()%8)
+	addr, _ := netip.AddrFromSlice(half)
+	return Covers(inside, low) && Covers(inside, netip.PrefixFrom(addr, bits))
 }
 
 // ParseError describes a fatal problem on a specific line.

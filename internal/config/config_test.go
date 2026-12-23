@@ -332,3 +332,25 @@ func TestSplitOVPNArgs(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestHasDefaultRoute(t *testing.T) {
+	for _, c := range []struct {
+		ips    []string
+		v4, v6 bool
+	}{
+		{[]string{"0.0.0.0/0", "::/0"}, true, true},
+		{[]string{"0.0.0.0/1", "128.0.0.0/1"}, true, false},
+		{[]string{"0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/1", "::/1", "8000::/1"}, true, true},
+		{[]string{"0.0.0.0/1"}, false, false},
+		{[]string{"10.0.0.0/8", "192.168.0.0/16", "fd00::/8"}, false, false},
+		{nil, false, false},
+	} {
+		cfg := &WGConfig{Peers: []WGPeer{{}}}
+		for _, s := range c.ips {
+			cfg.Peers[0].AllowedIPs = append(cfg.Peers[0].AllowedIPs, netip.MustParsePrefix(s))
+		}
+		if v4, v6 := cfg.HasDefaultRoute(); v4 != c.v4 || v6 != c.v6 {
+			t.Errorf("%v: %v %v", c.ips, v4, v6)
+		}
+	}
+}

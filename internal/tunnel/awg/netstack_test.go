@@ -6,10 +6,15 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
+
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
+	"github.com/rgoogoonani/wg-client-windows/internal/serverdns"
 	"github.com/rgoogoonani/wg-client-windows/internal/testutil/awgserver"
 )
 
@@ -112,14 +117,66 @@ func TestParseIpcGet(t *testing.T) {
 	}
 }
 
-func TestResolveLiteralAndBogus(t *testing.T) {
-	a, err := Resolve(context.Background(), "[2001:db8::1]")
-	if err != nil || a.String() != "2001:db8::1" {
-		t.Fatalf("%v %v", a, err)
+func mustAddr(s string) netip.Addr { return netip.MustParseAddr(s) }
+
+func TestNextAddr(t *testing.T) {
+	list := []netip.Addr{mustAddr("192.0.2.1"), mustAddr("192.0.2.2")}
+	for cur, want := range map[string]string{"192.0.2.1": "192.0.2.2", "192.0.2.2": "192.0.2.1", "192.0.2.9": "192.0.2.1"} {
+		if got := nextAddr(list, mustAddr(cur)); got != mustAddr(want) {
+			t.Errorf("after %s: %s", cur, got)
+		}
 	}
-	if !isBogus(mustAddr("10.10.34.35")) || isBogus(mustAddr("8.8.8.8")) {
-		t.Fatal("bogus detection wrong")
+	if got := nextAddr(list[:1], list[0]); got != list[0] {
+		t.Errorf("a single address stays: %s", got)
 	}
 }
 
-func mustAddr(s string) netip.Addr { return netip.MustParseAddr(s) }
+// A stuck tunnel (its server's first address is dead) recovers with
+// Refresh: next address, new sockets, new handshake without any traffic.
+func TestRefreshMovesToNextAddress(t *testing.T) {
+	// 127.0.0.1 counts as a hijacked answer: use the computer's address.
+	var host netip.Addr
+	ifaddrs, _ := net.InterfaceAddrs()
+	for _, a := range ifaddrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() && !p.Addr().IsLoopback() {
+			host = p.Addr()
+		}
+	}
+	if !host.IsValid() {
+		t.Skip("this computer has no IPv4 network")
+	}
+	srv, err := awgserver.Start(host.String(), awgserver.DefaultObfuscation, "10.99.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	old := serverdns.Default
+	defer func() { serverdns.Default = old }()
+	serverdns.Default = &serverdns.Resolver{System: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{mustAddr("198.51.100.1"), host}, nil
+	}}
+	text := strings.Replace(srv.ClientConfig, srv.Endpoint.String(), "vpn.test:"+strconv.Itoa(int(srv.Endpoint.Port())), 1)
+	parsed, err := config.Parse(text, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	rebound := 0
+	tun, err := NewNetTunnel(ctx, parsed.WG, NetTunnelOptions{Logf: t.Logf, Rebound: func(conn.Bind) { rebound++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Close()
+	if err := tun.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if rebound != 1 {
+		t.Errorf("new sockets were pinned %d times", rebound)
+	}
+	for end := time.Now().Add(8 * time.Second); tun.Snapshot().LastHandshake.IsZero(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no handshake after Refresh")
+		}
+	}
+}

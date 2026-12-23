@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,21 @@ func DefaultSettings() Settings {
 		Failover:      true,
 		AutoConnect:   false,
 	}
+}
+
+// DNSServers returns the user's own DNS servers; none when they are turned
+// off or invalid.
+func (s Settings) DNSServers() []netip.Addr {
+	if !s.UseCustomDNS {
+		return nil
+	}
+	var out []netip.Addr
+	for _, d := range s.CustomDNS {
+		if a, err := netip.ParseAddr(strings.TrimSpace(d)); err == nil {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out
 }
 
 // Normalize fixes invalid values in place.

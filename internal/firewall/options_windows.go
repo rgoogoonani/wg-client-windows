@@ -11,7 +11,10 @@ package firewall
 import (
 	"errors"
 	"net/netip"
+	"os"
 	"runtime"
+	"slices"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -19,7 +22,7 @@ import (
 
 // Options selects which Windows Filtering Platform rules are installed.
 // All rules live in a dynamic WFP session: they disappear automatically if
-// the service process dies, so a crash can never leave the machine
+// the service process dies, so a crash can never leave the computer
 // without internet.
 type Options struct {
 	// TunLUIDs are interfaces whose traffic is always allowed.
@@ -50,14 +53,114 @@ type Options struct {
 // before the first Enable.
 var AlwaysPermit []string
 
+// The rules in force: those of the current tunnel, or, while there is
+// none, the guard that keeps the internet closed between two tunnels.
+var state struct {
+	mu      sync.Mutex
+	session uintptr
+	tunnel  *Options
+	guard   *Options
+	servers []netip.AddrPort
+}
+
+// maxServers bounds the remembered VPN server addresses.
+const maxServers = 64
+
 // Enable installs the firewall rules described by o. It replaces any rules
-// previously installed by this process.
+// previously installed by this process, without a gap between them.
 func Enable(o Options) error {
-	Disable()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.tunnel = &o
+	if err := apply(); err != nil {
+		state.tunnel = nil
+		_ = apply()
+		return err
+	}
+	return nil
+}
+
+// Disable removes the tunnel's rules. The guard's rules take over when
+// Hold asked for one.
+func Disable() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.tunnel = nil
+	_ = apply()
+}
+
+// Hold keeps the rules described by o in place whenever no tunnel has its
+// own, until Release: a kill switch has to stay closed while the tunnel
+// is being replaced, too.
+func Hold(o Options) error {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.guard = &o
+	if state.tunnel != nil {
+		return nil
+	}
+	return apply()
+}
+
+// Release ends Hold.
+func Release() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.guard = nil
+	if state.tunnel == nil {
+		_ = apply()
+	}
+}
+
+// PermitServer lets traffic to a VPN server pass, now and in the rules
+// installed later (see Options.PermitEndpoints).
+func PermitServer(ep netip.AddrPort) error {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	ep = netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port())
+	if slices.Contains(state.servers, ep) {
+		return nil
+	}
+	if len(state.servers) >= maxServers {
+		state.servers = slices.Clone(state.servers[1:])
+	}
+	state.servers = append(state.servers, ep)
+	if state.session == 0 {
+		return nil
+	}
+	return apply()
+}
+
+// apply brings the installed rules in line with state. The new rules are
+// in place before the old ones go; on failure the old ones stay.
+func apply() error {
+	o := state.tunnel
+	if o == nil {
+		o = state.guard
+	}
+	old := state.session
+	if o == nil {
+		state.session, state.servers = 0, nil
+	} else {
+		session, err := install(*o)
+		if err != nil {
+			return err
+		}
+		state.session = session
+	}
+	if old != 0 {
+		fwpmEngineClose0(old)
+	}
+	return nil
+}
+
+// install adds rules in a new session.
+func install(o Options) (uintptr, error) {
 	session, err := createWfpSession()
 	if err != nil {
-		return wrapErr(err)
+		return 0, wrapErr(err)
 	}
+	o.PermitEndpoints = append(slices.Clone(o.PermitEndpoints), state.servers...)
 	installer := func(session uintptr) error {
 		bo, err := registerBaseObjects(session)
 		if err != nil {
@@ -66,7 +169,13 @@ func Enable(o Options) error {
 		if err := permitWireGuardService(session, bo, 15); err != nil {
 			return wrapErr(err)
 		}
-		for _, app := range append(append([]string(nil), o.PermitApps...), AlwaysPermit...) {
+		apps := slices.Clone(o.PermitApps)
+		for _, app := range AlwaysPermit {
+			if _, err := os.Stat(app); err == nil { // it may be gone since
+				apps = append(apps, app)
+			}
+		}
+		for _, app := range apps {
 			if err := permitApp(session, bo, 15, app); err != nil {
 				return wrapErr(err)
 			}
@@ -136,17 +245,10 @@ func Enable(o Options) error {
 	}
 	if err := runTransaction(session, installer); err != nil {
 		fwpmEngineClose0(session)
-		return wrapErr(err)
+		return 0, wrapErr(err)
 	}
-	wfpSession = session
-	return nil
+	return session, nil
 }
-
-// Disable removes all rules installed by this process.
-func Disable() { DisableFirewall() }
-
-// Enabled reports whether rules are installed.
-func Enabled() bool { return wfpSession != 0 }
 
 func appIDFromPath(path string) (*wtFwpByteBlob, error) {
 	p, err := windows.UTF16PtrFromString(longPath(path))

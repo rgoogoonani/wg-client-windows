@@ -7,14 +7,23 @@ import (
 	"path/filepath"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/firewall"
+	"github.com/rgoogoonani/wg-client-windows/internal/serverdns"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/ovpn"
+	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
+
+var _ awg.SplitVPN = (*ovpn.Conn)(nil)
 
 // newWindowsDriver returns the service's driver and the OpenVPN driver
 // within it (which also runs test connections).
 func newWindowsDriver(dataDir string) (tunnel.Driver, *ovpn.Driver) {
+	// A tunnel that lost its server cannot look the server up through
+	// itself: ask the network below it.
+	var dns winnet.PhysicalDNS
+	serverdns.Default.Dial = winnet.Physical.DialContext
+	serverdns.Default.Servers = dns.Servers
 	ov := newOpenVPNDriver(dataDir)
 	return &awg.WindowsDriver{OpenVPN: ov}, ov
 }
