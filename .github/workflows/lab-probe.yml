@@ -1,0 +1,31 @@
+name: Lab probe
+on:
+  push:
+    branches: ["claude/project-thread-kvkmj9"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: WSL
+        shell: pwsh
+        run: |
+          $env:WSL_UTF8 = "1"
+          [Environment]::OSVersion.Version
+          wsl --version
+          wsl --status
+          $base = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64"
+          Invoke-WebRequest "$base/latest-releases.yaml" -OutFile rel.yaml
+          $file = (Select-String -Path rel.yaml -Pattern "file: (alpine-minirootfs-.*x86_64.tar.gz)").Matches[0].Groups[1].Value
+          Invoke-WebRequest "$base/$file" -OutFile alpine.tar.gz
+          "$base/$file"
+          (Get-FileHash alpine.tar.gz -Algorithm SHA256).Hash
+          mkdir C:\lab | Out-Null
+          wsl --import lab C:\lab alpine.tar.gz --version 2
+          wsl -l -v
+          wsl -d lab -- uname -a
+          wsl -d lab -- sh -c "cat /etc/resolv.conf; ip addr; ip route; ls -l /dev/net/tun; apk add --no-cache openvpn iptables && openvpn --version | head -3; iptables -t nat -L | head; sysctl net.ipv4.ip_forward"
+          Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, InterfaceIndex, IPAddress, PrefixLength
+          Get-NetRoute -AddressFamily IPv4 | Format-Table DestinationPrefix, NextHop, InterfaceAlias, RouteMetric, InterfaceMetric
