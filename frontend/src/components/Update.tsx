@@ -71,7 +71,7 @@ export function UpdateActions({ info, onLater }: { info: UpdateInfo; onLater?: (
   const failed = st.phase === "failed";
   return (
     <div className="col" style={{ gap: 8 }}>
-      {failed ? <div className="small error-text">{errorText(st.error)}</div> : connected && <div className="muted small">{t("update.reconnects")}</div>}
+      {failed ? <div className="small error-text" title={st.detail}>{errorText(st.error)}</div> : connected && <div className="muted small">{t("update.reconnects")}</div>}
       <div className="row" style={{ flexWrap: "wrap" }}>
         {info.asset && (
           <button className="btn sm primary" onClick={installUpdate}>

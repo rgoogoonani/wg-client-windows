@@ -308,6 +308,7 @@ export interface UpdateState {
   done?: number;
   total?: number;
   error?: string;
+  detail?: string;
 }
 
 export interface ServiceEvent {

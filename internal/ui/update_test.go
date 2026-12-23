@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -272,7 +273,7 @@ func newSetupServer(t *testing.T) *setupServer {
 		switch r.URL.Path {
 		case "/":
 			fmt.Fprintf(w, `[{"tag_name":"windows-v1.1.0","assets":[{"name":"Green-Ping-Client-1.1.0-setup.exe","browser_download_url":"%s"}]}]`, s.URL+file)
-		case filepath.Dir(file) + "/SHA256SUMS.txt":
+		case path.Dir(file) + "/SHA256SUMS.txt":
 			if s.sums != "" {
 				io.WriteString(w, s.sums)
 				return

@@ -26,7 +26,9 @@ type UpdateState struct {
 	Phase string `json:"phase"`
 	Done  int64  `json:"done,omitempty"`
 	Total int64  `json:"total,omitempty"`
-	Error string `json:"error,omitempty"` // an error code, with "failed"
+	// With "failed": an error code, and what exactly went wrong.
+	Error  string `json:"error,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 func (u *Updates) setState(s UpdateState) {
@@ -66,9 +68,9 @@ func (u *Updates) install() error {
 		case ctx.Err() != nil || errors.As(err, &coded) && coded.code == "cancelled":
 			u.setState(UpdateState{})
 		case coded != nil:
-			u.setState(UpdateState{Phase: "failed", Error: coded.code})
+			u.setState(UpdateState{Phase: "failed", Error: coded.code, Detail: err.Error()})
 		case err != nil:
-			u.setState(UpdateState{Phase: "failed", Error: "update_failed"})
+			u.setState(UpdateState{Phase: "failed", Error: "update_failed", Detail: err.Error()})
 		default:
 			u.setState(UpdateState{})
 		}
