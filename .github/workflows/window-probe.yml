@@ -1,0 +1,35 @@
+name: Window probe
+on:
+  push:
+    branches: ["claude/project-thread-kvkmj9"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: green-ping-client-setup
+          path: dist
+          run-id: "51335738891"
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Start-Process (Get-ChildItem dist\*-setup.exe)[0].FullName -ArgumentList "/S" -Wait
+          (Get-Service GreenPingClient).WaitForStatus("Running", "00:00:30")
+          tools\ci\window.ps1
+      - if: always()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem shots\*.png -ErrorAction SilentlyContinue) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $m = New-Object System.IO.MemoryStream
+            $img.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "SHOT $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray())
+          }
