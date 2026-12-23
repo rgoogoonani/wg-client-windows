@@ -20,8 +20,10 @@ public static class Win {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
   delegate bool Each(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Each f, IntPtr l);
-  // ChooseFile types a name into one of Windows' file dialogs and presses
-  // its Save or Open button. It says whether it found both.
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  // ChooseFile types a name (null: leaves the one there) into one of
+  // Windows' file dialogs and presses its Save or Open button. It says
+  // whether it found both.
   public static bool ChooseFile(IntPtr dialog, string path) {
     IntPtr edit = IntPtr.Zero, button = GetDlgItem(dialog, 1);
     EnumChildWindows(dialog, (h, l) => {
@@ -32,7 +34,11 @@ public static class Win {
       return edit == IntPtr.Zero;
     }, IntPtr.Zero);
     if (edit == IntPtr.Zero || button == IntPtr.Zero) return false;
-    SendMessage(edit, 0xC, IntPtr.Zero, path);  // WM_SETTEXT
+    if (path != null) {
+      SendMessage(edit, 0xB1, IntPtr.Zero, new IntPtr(-1));  // EM_SETSEL: everything
+      SendMessage(edit, 0xC2, new IntPtr(1), path);          // EM_REPLACESEL: like typing
+      System.Threading.Thread.Sleep(500);
+    }
     PostMessage(button, 0xF5, IntPtr.Zero, IntPtr.Zero);  // BM_CLICK
     return true;
   }
@@ -59,11 +65,21 @@ function Wait-For($what, [scriptblock]$cond, $seconds = 20) {
     if ($r) { return $r }
     Start-Sleep -Milliseconds 200
   }
-  Shot "failed"
   $names = $root.FindAll($inside, [System.Windows.Automation.Condition]::TrueCondition) |
     ForEach-Object { "$($_.Current.ControlType.ProgrammaticName -replace 'ControlType.', '') '$($_.Current.Name)'" }
   $names | Select-Object -First 150 | Out-Host
+  Get-ChildItem ([Environment]::GetFolderPath("MyDocuments")), $Shots | Out-Host
   throw "not seen: $what"
+}
+# Step runs one part; the others still run when it fails.
+$failed = @()
+function Step($name, [scriptblock]$do) {
+  "== $name"
+  try { & $do } catch {
+    "FAILED: ${name}: $_"
+    $script:failed += $name
+    Shot "failed-$($script:failed.Count)"
+  }
 }
 function All($from, $type) {
   $from.FindAll($inside, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $type)))
@@ -83,7 +99,7 @@ function Press($e) {
 }
 function Type-In($e, $text) { $e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text) }
 # Choose-File answers one of Windows' own file dialogs of the program.
-function Choose-File($path, $shot) {
+function Choose-File([AllowNull()][object]$path, $shot) {
   $dlg = Wait-For "a dialog of Windows" {
     $class = New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, "#32770")
     $root.FindFirst($inside, $class)
@@ -91,7 +107,7 @@ function Choose-File($path, $shot) {
   Start-Sleep 1
   Shot $shot
   $handle = [IntPtr]$dlg.Current.NativeWindowHandle
-  Wait-For "the file name in the dialog" { [Win]::ChooseFile($handle, $path) } | Out-Null
+  Wait-For "the file name in the dialog" { [Win]::ChooseFile($handle, $(if ($null -eq $path) { [NullString]::Value } else { $path })) } | Out-Null
 }
 
 "screen: $([System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea)"
@@ -120,11 +136,11 @@ Find $T::Button "اولین کانفیگ را اضافه کنید" | Out-Null
 Start-Sleep 1
 Shot "2-home"
 
-"add a config by pasting it"
-Press (Find $T::Button "کانفیگ‌ها")
-Press (Find $T::Button "افزودن کانفیگ")
-$box = Wait-For "the text box" { All $root $T::Edit | Where-Object { $_.Current.Name -like "*Interface*" } | Select-Object -First 1 }
-Type-In $box @"
+Step "add a config by pasting it" {
+  Press (Find $T::Button "کانفیگ‌ها")
+  Press (Find $T::Button "افزودن کانفیگ")
+  $box = Wait-For "the text box" { All $root $T::Edit | Where-Object { $_.Current.Name -like "*Interface*" } | Select-Object -First 1 }
+  Type-In $box @"
 [Interface]
 PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
 Address = 10.66.0.2/32
@@ -134,75 +150,84 @@ PublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
 AllowedIPs = 0.0.0.0/0
 Endpoint = 192.0.2.10:51820
 "@
-Press (Find $T::Button "افزودن")
-See "192.0.2.10"
-Shot "3-configs"
+  Press (Find $T::Button "افزودن")
+  See "192.0.2.10"
+  Shot "3-configs"
+}
 
-"save a backup with Windows' save dialog"
-$zip = "$Shots\backup.zip"
-Press (Find $T::Button "پشتیبان‌گیری")
-Choose-File "$Shots\backup" "4-save"
-Wait-For "the backup file" { (Test-Path $zip) -and (Get-Item $zip).Length -gt 200 } | Out-Null
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$z = [System.IO.Compression.ZipFile]::OpenRead($zip)
-"backup: $($z.Entries.FullName -join ', ')"
-if (@($z.Entries | Where-Object Name -like "*.conf").Count -ne 1) { throw "the backup lacks the config" }
-$z.Dispose()
+Step "save a backup with Windows' save dialog" {
+  Press (Find $T::Button "پشتیبان‌گیری")
+  Choose-File $null "4-save"
+  $zip = Wait-For "the backup file" {
+    Get-ChildItem ([Environment]::GetFolderPath("MyDocuments")) -Filter "green-ping-backup-*.zip" | Where-Object Length -gt 200
+  }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $z = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+  "in $($zip.Name): $($z.Entries.FullName -join ', ')"
+  if (@($z.Entries | Where-Object Name -like "*.conf").Count -ne 1) { throw "the backup lacks the config" }
+  $z.Dispose()
+}
 
-"choose a program with Windows' open dialog"
-Press (Find $T::Button "برنامه‌ها")
-Press (Find $T::TabItem "فقط انتخاب‌شده‌ها")
-Press (Find $T::Button "انتخاب برنامه‌ها")
-Press (Find $T::TabItem "نصب‌شده")
-Wait-For "the list of programs" { @(All $root $T::Text | Where-Object { $_.Current.Name -like "*.exe" }).Count -ge 3 } | Out-Null
-Shot "5-programs"
-Press (Find $T::Button "انتخاب فایل")
-Choose-File "$env:SystemRoot\System32\curl.exe" "5-open"
-See "curl"
-Shot "6-chosen"
-Press (Find $T::TabItem "همه برنامه‌ها")
+Step "choose a program with Windows' open dialog" {
+  Press (Find $T::Button "برنامه‌ها")
+  Press (Find $T::TabItem "فقط انتخاب‌شده‌ها")
+  Press (Find $T::Button "انتخاب برنامه‌ها")
+  Press (Find $T::TabItem "نصب‌شده")
+  Wait-For "the list of programs" { @(All $root $T::Text | Where-Object { $_.Current.Name -like "*.exe" }).Count -ge 3 } | Out-Null
+  Shot "5-programs"
+  Press (Find $T::Button "انتخاب فایل")
+  Choose-File "$env:SystemRoot\System32\curl.exe" "5-open"
+  See "curl"
+  Shot "6-chosen"
+  Press (Find $T::TabItem "همه برنامه‌ها")
+}
 
-"start with Windows"
-$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-Press (Find $T::Button "تنظیمات")
-$switch = Find $T::Button "اجرا همراه ویندوز"
-Shot "7-settings"
-Press $switch
-$cmd = Wait-For "the start-up entry" { (Get-ItemProperty $run).GreenPingClient }
-"starts with: $cmd"
-if ($cmd -notlike "*GreenPingClient.exe*/minimized*") { throw "wrong start-up entry" }
-Press (Find $T::Button "اجرا همراه ویندوز")
-Wait-For "the start-up entry to go away" { -not (Get-ItemProperty $run).GreenPingClient } | Out-Null
+Step "start with Windows" {
+  $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+  Press (Find $T::Button "تنظیمات")
+  $switch = Find $T::Button "اجرا همراه ویندوز"
+  Shot "7-settings"
+  Press $switch
+  $cmd = Wait-For "the start-up entry" { (Get-ItemProperty $run).GreenPingClient }
+  "starts with: $cmd"
+  if ($cmd -notlike "*GreenPingClient.exe*/minimized*") { throw "wrong start-up entry" }
+  Press (Find $T::Button "اجرا همراه ویندوز")
+  Wait-For "the start-up entry to go away" { -not (Get-ItemProperty $run).GreenPingClient } | Out-Null
+}
 
-"delete the config"
-Press (Find $T::Button "کانفیگ‌ها")
-Press (Find $T::Button "گزینه‌ها")
-Press (Find $T::MenuItem "حذف")
-Press (Find $T::Button "باشه")
-Wait-For "the config to go away" { -not (All $root $T::Text | Where-Object { $_.Current.Name -like "*192.0.2.10*" }) } | Out-Null
+Step "delete the config" {
+  Press (Find $T::Button "کانفیگ‌ها")
+  Press (Find $T::Button "گزینه‌ها")
+  Press (Find $T::MenuItem "حذف")
+  Press (Find $T::Button "باشه")
+  Wait-For "the config to go away" { -not (All $root $T::Text | Where-Object { $_.Current.Name -like "*192.0.2.10*" }) } | Out-Null
+}
 
-"close to the tray, and open again"
-Press (Find $T::Button "بستن (در کنار ساعت می‌ماند)")
-Wait-For "the window to hide" { -not [Win]::IsWindowVisible($window) } | Out-Null
-Start-Process $Exe
-Wait-For "the window to come back" { [Win]::IsWindowVisible($window) } | Out-Null
-[Win]::PostMessage($window, 0x10, 0, 0) | Out-Null # Alt+F4
-Wait-For "the window to hide again" { -not [Win]::IsWindowVisible($window) } | Out-Null
-Wait-For "the second program to end (the service and one window stay)" { @(Get-Process GreenPingClient).Count -eq 2 } | Out-Null
-if ($app.HasExited) { throw "closing the window ended the program" }
+Step "close to the tray, and open again" {
+  Press (Find $T::Button "بستن (در کنار ساعت می‌ماند)")
+  Wait-For "the window to hide" { -not [Win]::IsWindowVisible($window) } | Out-Null
+  Start-Process $Exe
+  Wait-For "the window to come back" { [Win]::IsWindowVisible($window) } | Out-Null
+  [Win]::PostMessage($window, 0x10, 0, 0) | Out-Null # Alt+F4
+  Wait-For "the window to hide again" { -not [Win]::IsWindowVisible($window) } | Out-Null
+  Wait-For "the second program to end (the service and one window stay)" { @(Get-Process GreenPingClient).Count -eq 2 } | Out-Null
+  if ($app.HasExited) { throw "closing the window ended the program" }
+}
 
-"start hidden, as with Windows"
-Stop-Process -Id $app.Id
-$app.WaitForExit(5000) | Out-Null
-$app = Start-Process $Exe -ArgumentList "/minimized" -PassThru
-Start-Sleep 6
-$app.Refresh()
-if ($app.HasExited) { throw "the hidden program ended with code $($app.ExitCode)" }
-if ($app.MainWindowHandle -ne 0) { Shot "failed"; throw "/minimized shows a window" }
-Start-Process $Exe
-Wait-For "the hidden window to open" { $app.Refresh(); $app.MainWindowHandle -ne 0 } | Out-Null
-$root = $A::FromHandle($app.MainWindowHandle)
-See "وصل نیست"
-Shot "8-again"
-Stop-Process -Id $app.Id
-"done"
+Step "start hidden, as with Windows" {
+  Stop-Process -Id $app.Id
+  $app.WaitForExit(5000) | Out-Null
+  $script:app = Start-Process $Exe -ArgumentList "/minimized" -PassThru
+  Start-Sleep 6
+  $app.Refresh()
+  if ($app.HasExited) { throw "the hidden program ended with code $($app.ExitCode)" }
+  if ($app.MainWindowHandle -ne 0) { throw "/minimized shows a window" }
+  Start-Process $Exe
+  Wait-For "the hidden window to open" { $app.Refresh(); $app.MainWindowHandle -ne 0 } | Out-Null
+  $script:root = $A::FromHandle($app.MainWindowHandle)
+  See "وصل نیست"
+  Shot "8-again"
+  Stop-Process -Id $app.Id
+}
+
+if ($failed) { throw "failed: $($failed -join ', ')" }
