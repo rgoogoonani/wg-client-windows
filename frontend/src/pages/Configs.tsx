@@ -165,7 +165,7 @@ function Row({ p, rank }: { p: Profile; rank?: number }) {
   const quota = p.quota && p.quota.limitBytes > 0 ? p.quota : undefined;
   return (
     <div className={`item ${active && status.state === "connected" ? "active" : ""}`}>
-      {rank !== undefined && <span className={`rank ${rank === 1 ? "first" : ""}`}>{digits(rank)}</span>}
+      {rank !== undefined && <span className={`rank ${rank === 1 ? "first" : ""}`}>{rank ? digits(rank) : "·"}</span>}
       <span className="avatar" style={avatarStyle(p.name)}>
         {initials(p.name)}
       </span>
@@ -266,7 +266,8 @@ export default function ConfigsPage() {
     }
     return l;
   }, [profiles, quality, q, sort]);
-  const tested = sort === "best" && list.some((p) => quality[p.id]?.quality?.ok);
+  // A star moves a config up in the list, not in the ranking.
+  const ranking = sort === "best" ? list.filter((p) => quality[p.id]?.quality?.ok).sort((a, b) => quality[a.id]!.quality!.score - quality[b.id]!.quality!.score) : [];
   return (
     <div className="page">
       <div className="page-head">
@@ -313,8 +314,8 @@ export default function ConfigsPage() {
         </Glass>
       ) : (
         <div className="list">
-          {list.map((p, i) => (
-            <Row key={p.id} p={p} rank={tested ? i + 1 : undefined} />
+          {list.map((p) => (
+            <Row key={p.id} p={p} rank={ranking.length ? ranking.indexOf(p) + 1 : undefined} />
           ))}
         </div>
       )}
