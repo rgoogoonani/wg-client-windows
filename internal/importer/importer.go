@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -191,12 +192,9 @@ func Import(inputs []File) Result {
 			continue // binary file we don't know about
 		}
 		lookup := config.FileLookupFromMap(set, path.Dir(f.Path))
-		items, err := parseFileContent(f.Path, string(f.Data), lookup)
-		if err != nil {
-			if configExts[x] {
-				res.Skipped = append(res.Skipped, Skipped{f.Path, err.Error()})
-			}
-			continue
+		items, skipped := parseFileContent(f.Path, string(f.Data), lookup)
+		if len(items) > 0 || configExts[x] {
+			res.Skipped = append(res.Skipped, skipped...)
 		}
 		res.Items = append(res.Items, items...)
 	}
@@ -208,49 +206,113 @@ func looksUTF16(b []byte) bool {
 	return len(b) >= 2 && (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF)
 }
 
-func parseFileContent(source, text string, lookup config.FileLookup) ([]Item, error) {
+// parseFileContent reads one file or pasted text: a config, or a list of
+// configs and vpn:// keys in any mix. Names come from the content; an empty
+// one is left for nameItems. Without a single usable config, skipped has
+// exactly one entry.
+func parseFileContent(source, text string, lookup config.FileLookup) (items []Item, skipped []Skipped) {
+	type part struct{ name, text string }
+	var parts []part
+	configs := splitConfigs(text)
 	keys := config.FindAmneziaKeys(text)
-	if len(keys) > 0 && !strings.Contains(strings.ToLower(text), "[interface]") {
-		var items []Item
-		var lastErr error
-		for i, k := range keys {
-			p, err := config.ParseAmneziaKey(k, lookup)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			src := source
-			if len(keys) > 1 {
-				src = fmt.Sprintf("%s #%d", source, i+1)
-			}
-			items = append(items, Item{Name: p.Name, Source: src, Parsed: p})
+	if len(keys) == 0 && len(configs) <= 1 {
+		parts = []part{{text: text}}
+	} else {
+		for _, c := range configs {
+			parts = append(parts, part(c))
 		}
-		if len(items) == 0 {
-			return nil, lastErr
+		for _, k := range keys {
+			parts = append(parts, part{text: k})
 		}
-		return items, nil
 	}
-	p, err := config.Parse(text, lookup)
-	if err != nil {
+	for i, pt := range parts {
+		src := source
+		if len(parts) > 1 {
+			src = fmt.Sprintf("%s #%d", source, i+1)
+		}
+		p, err := config.Parse(pt.text, lookup)
 		if errors.Is(err, config.ErrNotAConfig) {
-			return nil, errors.New("this file is not a VPN configuration")
+			err = errors.New("this file is not a VPN configuration")
 		}
-		return nil, err
+		if err != nil {
+			skipped = append(skipped, Skipped{src, err.Error()})
+			continue
+		}
+		it := Item{Name: p.Name, Source: src, Parsed: p}
+		if it.Name == "" {
+			it.Name = pt.name
+		}
+		items = append(items, it)
 	}
-	return []Item{{Name: p.Name, Source: source, Parsed: p}}, nil
+	if len(items) == 0 {
+		skipped = []Skipped{{source, skipped[0].Reason}}
+	}
+	return items, skipped
 }
 
-// Text imports pasted text: a whole config or any number of vpn:// keys.
-func Text(text string) Result {
-	var res Result
-	items, err := parseFileContent("clipboard", text, nil)
-	if err != nil {
-		res.Skipped = append(res.Skipped, Skipped{"clipboard", err.Error()})
-		return res
+var (
+	reInterfaceLine = regexp.MustCompile(`(?i)^\s*\[interface\]\s*$`)
+	reKeyLine       = regexp.MustCompile(`vpn://\S+`)
+	reNameComment   = regexp.MustCompile(`(?i)^(?:name|remark|title)\s*[:=]\s*`)
+)
+
+// splitConfigs cuts a list of WireGuard configs apart at their [Interface]
+// lines. A comment right above such a line names the config below it.
+func splitConfigs(text string) (out []struct{ name, text string }) {
+	name, start := "", -1
+	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = reKeyLine.ReplaceAllString(strings.TrimPrefix(l, "\ufeff"), "")
 	}
-	res.Items = items
-	nameItems(res.Items)
-	return res
+	end := func(i int) {
+		if start >= 0 {
+			out = append(out, struct{ name, text string }{name, strings.Join(lines[start:i], "\n")})
+		}
+	}
+	for i, l := range lines {
+		if !reInterfaceLine.MatchString(l) {
+			continue
+		}
+		end(i)
+		name, start = "", i
+		if i > 0 {
+			if c := strings.TrimSpace(lines[i-1]); strings.HasPrefix(c, "#") {
+				name = reNameComment.ReplaceAllString(strings.TrimSpace(strings.TrimLeft(c, "# ")), "")
+			}
+		}
+	}
+	end(len(lines))
+	return out
+}
+
+// Text imports pasted text: configs, vpn:// keys or a list of them. What
+// carries no name is called after its server.
+func Text(text string) Result {
+	items, skipped := parseFileContent("clipboard", text, nil)
+	if configs := splitConfigs(text); len(items) == 1 && len(configs) == 1 && items[0].Name == "" {
+		items[0].Name = configs[0].name
+	}
+	for i := range items {
+		if items[i].Name == "" {
+			items[i].Name = serverHost(items[i].Parsed)
+		}
+	}
+	nameItems(items)
+	return Result{Items: items, Skipped: skipped}
+}
+
+func serverHost(p *config.Parsed) string {
+	switch {
+	case p.WG != nil:
+		for _, peer := range p.WG.Peers {
+			if !peer.Endpoint.IsEmpty() {
+				return peer.Endpoint.Host
+			}
+		}
+	case p.OVPN != nil && len(p.OVPN.Remotes) > 0:
+		return p.OVPN.Remotes[0].Host
+	}
+	return ""
 }
 
 // nameItems fills in display names derived from file names. When several

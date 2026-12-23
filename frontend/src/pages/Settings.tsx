@@ -53,6 +53,7 @@ function Dns({ s }: { s: Settings }) {
   const commit = () => {
     const list = parseIPs(text);
     setErr(!list);
+    if (list) setText(list.join(", "));
     if (list && list.join(",") !== (s.customDns ?? []).join(",")) saveSettings({ customDns: list, useCustomDns: list.length > 0 && s.useCustomDns });
   };
   return (

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"reflect"
 	"strings"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
@@ -106,6 +107,28 @@ func leaveGaming(s *store.Settings) {
 		s.KillSwitch, s.Split = b.KillSwitch, b.Split
 	}
 	s.BeforeGaming = nil
+}
+
+// splitEdited drops the usage mode when the user's own split tunnel rules no
+// longer do what the mode says.
+func splitEdited(old store.Settings, s *store.Settings) {
+	if reflect.DeepEqual(old.Split, s.Split) || old.Mode != s.Mode {
+		return
+	}
+	switch s.Mode {
+	case store.ModeEveryday:
+		if s.Split.Mode == store.SplitOff && s.Split.BypassIranDomains && s.Split.BypassIranIPs {
+			return
+		}
+	case store.ModeGaming:
+		if s.Split.Mode == store.SplitInclude {
+			return // more or fewer programs next to the game
+		}
+		if s.BeforeGaming != nil {
+			s.KillSwitch = s.BeforeGaming.KillSwitch
+		}
+	}
+	s.Mode, s.BeforeGaming = store.ModeCustom, nil
 }
 
 // applyMode rewrites the settings for a usage mode.

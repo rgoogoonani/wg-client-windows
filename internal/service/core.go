@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -571,8 +572,8 @@ func (c *Core) registerMethods() {
 			}
 			return empty{}, err
 		}),
-		"profiles.export": typed(func(ctx context.Context, p idsParam) (map[string]string, error) {
-			return c.exportZip(p.IDs)
+		"profiles.export": typed(func(ctx context.Context, p idsParam) (Export, error) {
+			return c.export(p.IDs)
 		}),
 		"stats.series": typed(func(ctx context.Context, p struct {
 			ID    string `json:"id"`
@@ -610,6 +611,7 @@ func (c *Core) registerMethods() {
 				if err := json.Unmarshal(b, &next); err != nil {
 					return rpcErr("bad_request", "invalid settings: %v", err)
 				}
+				splitEdited(*s, &next)
 				*s = next
 				return nil
 			})
@@ -673,53 +675,61 @@ func fileNameFor(p store.Profile, used map[string]bool) string {
 	return name
 }
 
-// exportZip packs profiles (all when ids is empty) into a zip archive that
-// can be imported again (backup / sharing).
-func (c *Core) exportZip(ids []string) (map[string]string, error) {
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[id] = true
+// Export is a file made of profiles.
+type Export struct {
+	Name  string `json:"name"`
+	Data  string `json:"data"` // base64
+	Count int    `json:"count"`
+}
+
+// export writes one profile as a plain config file, or several (all when ids
+// is empty) as a zip archive. Both can be imported again.
+func (c *Core) export(ids []string) (Export, error) {
+	type file struct {
+		name string
+		text []byte
 	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	var files []file
 	used := map[string]bool{}
-	n := 0
 	list := c.Store.List()
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Order < list[j].Order })
 	for _, p := range list {
-		if len(want) > 0 && !want[p.ID] {
+		if len(ids) > 0 && !slices.Contains(ids, p.ID) {
 			continue
 		}
 		sec, err := c.Store.Secret(p.ID)
 		if err != nil {
+			c.Log.Logf("exporting %q failed: %v", p.Name, err)
 			continue
 		}
 		text := sec.Text
 		if p.Protocol == config.ProtoOpenVPN && sec.Username != "" {
 			text = withInlineCredentials(text, sec.Username, sec.Password)
 		}
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: fileNameFor(p, used), Method: zip.Deflate, Modified: time.Now()})
+		files = append(files, file{fileNameFor(p, used), []byte(text)})
+	}
+	if len(files) == 0 {
+		return Export{}, rpcErr("not_found", "no profiles to export")
+	}
+	if len(ids) == 1 {
+		return Export{files[0].name, base64.StdEncoding.EncodeToString(files[0].text), 1}, nil
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range files {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.name, Method: zip.Deflate, Modified: time.Now()})
 		if err != nil {
-			return nil, err
+			return Export{}, err
 		}
-		if _, err := w.Write([]byte(text)); err != nil {
-			return nil, err
+		if _, err := w.Write(f.text); err != nil {
+			return Export{}, err
 		}
-		n++
 	}
 	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return nil, rpcErr("not_found", "no profiles to export")
+		return Export{}, err
 	}
 	name := fmt.Sprintf("green-ping-backup-%s.zip", time.Now().Format("2006-01-02"))
-	if n == 1 && len(ids) == 1 {
-		for k := range used {
-			name = strings.TrimSuffix(k, filepath.Ext(k)) + ".zip"
-		}
-	}
-	return map[string]string{"name": name, "data": base64.StdEncoding.EncodeToString(buf.Bytes()), "count": fmt.Sprint(n)}, nil
+	return Export{name, base64.StdEncoding.EncodeToString(buf.Bytes()), len(files)}, nil
 }
 
 // withInlineCredentials replaces a bare auth-user-pass directive with an

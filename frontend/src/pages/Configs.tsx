@@ -142,20 +142,19 @@ function QuotaDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
   );
 }
 
-async function exportProfile(p: Profile) {
-  const files = await act<Record<string, string>>("profiles.export", { ids: [p.id] });
-  if (!files) return;
-  for (const [name, text] of Object.entries(files)) {
-    if (inWails) {
-      await act("ui.saveFile", { name, text });
-    } else {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-      a.download = name;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    }
+/** Saves one config as a file, or all of them as a zip archive. */
+async function exportProfiles(ids: string[]) {
+  const file = await act<{ name: string; data: string; count: number }>("profiles.export", { ids });
+  if (!file) return;
+  if (inWails) {
+    if (await act<boolean>("ui.saveFile", { name: file.name, data: file.data })) toast(t("configs.saved"), "success");
+    return;
   }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0))]));
+  a.download = file.name;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function Row({ p, rank }: { p: Profile; rank?: number }) {
@@ -233,7 +232,7 @@ function Row({ p, rank }: { p: Profile; rank?: number }) {
           ...(p.protocol === "openvpn"
             ? [{ label: t("login.open"), icon: <KeyRound size={15} />, onClick: () => setState({ login: p }) }]
             : []),
-          { label: t("configs.share"), icon: <Download size={15} />, onClick: () => exportProfile(p) },
+          { label: t("configs.share"), icon: <Download size={15} />, onClick: () => exportProfiles([p.id]) },
           { label: t("configs.delete"), icon: <Trash2 size={15} />, onClick: () => setDlg("delete"), danger: true },
         ]}
       />
@@ -275,6 +274,12 @@ export default function ConfigsPage() {
           <h1>{t("configs.title")}</h1>
         </div>
         <span className="spacer" />
+        {profiles.length > 0 && (
+          <button className="btn ghost" title={t("configs.backupHint")} onClick={() => exportProfiles([])}>
+            <Download size={16} />
+            {t("configs.backup")}
+          </button>
+        )}
         <button className="btn" disabled={probing || !profiles.length} onClick={() => act("probe.run", { ids: [] }).then(() => toast(t("configs.testing")))}>
           {probing ? <Spinner /> : <FlaskConical size={16} />}
           {probing ? t("configs.testing") : t("configs.testAll")}

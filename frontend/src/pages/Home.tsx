@@ -1,12 +1,13 @@
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, KeyRound, Plus, Power, ShieldAlert, ShieldCheck, Sparkles, Sun, Database, Trophy, X } from "lucide-react";
 import { useState } from "react";
 import type { AppRule, Game, Profile, Settings } from "../api/types";
-import { AppPicker, baseName, ruleKey, ruleLabel } from "../components/AppPicker";
+import { AppPicker, ruleKey, ruleLabel } from "../components/AppPicker";
 import { LineChart, Legend } from "../components/Chart";
 import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
 import { errorText, lang, local, t } from "../i18n";
 import { axisUnit, bytesParts, duration, ms as fmtMs, rate, rateParts, tick } from "../lib/format";
+import { gameOfRule } from "../lib/games";
 import { act, connect, disconnect, findBestForGame, getState, saveSettings, setState, smartConnect, useStore } from "../store";
 
 function ConnectOrb() {
@@ -19,7 +20,7 @@ function ConnectOrb() {
   const on = st === "connected";
   const err = st === "error" && !testing;
   const cls = on ? "on" : busy ? "busy" : err ? "err" : "";
-  const glow = on ? "rgba(52,211,153,0.45)" : busy ? "rgba(251,191,36,0.35)" : err ? "rgba(248,113,113,0.4)" : "rgba(124,92,255,0.4)";
+  const glow = on ? "rgba(52,211,153,0.45)" : busy ? "rgba(251,191,36,0.35)" : err ? "rgba(248,113,113,0.4)" : "rgba(var(--accent-rgb),0.35)";
   const click = () => {
     if (on || busy) disconnect(); // stops a smart connect too
     else if (profiles.length) connect();
@@ -210,10 +211,7 @@ function ModeCard() {
   const gameApps = g.apps ?? [];
   const addApp = (r: AppRule) => {
     const apps = [...gameApps, r];
-    const gameOf = (rule: AppRule) => {
-      const exe = baseName(rule.value).toLowerCase();
-      return games?.games.find((x) => x.processes?.windows?.some((p) => p.toLowerCase() === exe));
-    };
+    const gameOf = (rule: AppRule) => gameOfRule(games?.games ?? [], rule);
     // A program the game list knows also picks that game's servers for the
     // ping test, unless the current test game is still among the picks.
     const known = gameOf(r);

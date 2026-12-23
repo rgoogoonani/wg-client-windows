@@ -52,6 +52,8 @@ type Profile struct {
 	FullTunnel bool `json:"fullTunnel"`
 	// SubscriptionID links profiles that came from a subscription link.
 	SubscriptionID string `json:"subscriptionId,omitempty"`
+	// SubscriptionItem is the name the config has in the subscription.
+	SubscriptionItem string `json:"subscriptionItem,omitempty"`
 	// Group is an optional folder name used to organise profiles.
 	Group string `json:"group,omitempty"`
 }

@@ -97,7 +97,7 @@ func TestImportZipMixed(t *testing.T) {
 func TestImportTextWithManyKeys(t *testing.T) {
 	// Plain configs are imported from text as well.
 	r := Text("\n\n" + awg("4.4.4.4:51820"))
-	if len(r.Items) != 1 || r.Items[0].Name != "clipboard" {
+	if len(r.Items) != 1 || r.Items[0].Name != "4.4.4.4" {
 		t.Fatalf("got %+v", r)
 	}
 	r = Text("random words")
@@ -140,5 +140,27 @@ func TestSanitizeName(t *testing.T) {
 		if got := SanitizeName(in); got != want {
 			t.Errorf("SanitizeName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Subscription links often return all configs one below the other.
+func TestImportSeveralConfigsInOneText(t *testing.T) {
+	text := "# Name = Germany 1\r\n" + awg("4.4.4.4:51820") + "\r\n\r\n# فرانسه\r\n" + awg("5.5.5.5:51820") + "\n" + awg("6.6.6.6:51820") + "\n[Interface]\nPrivateKey = broken\n"
+	r := Text(text)
+	var got []string
+	for _, it := range r.Items {
+		got = append(got, it.Name+" "+it.Parsed.Server())
+	}
+	want := "Germany 1 4.4.4.4:51820|فرانسه 5.5.5.5:51820|6.6.6.6 6.6.6.6:51820"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("got %q, want %q", strings.Join(got, "|"), want)
+	}
+	if len(r.Skipped) != 1 || !strings.HasSuffix(r.Skipped[0].Source, "#4") {
+		t.Fatalf("skipped = %+v", r.Skipped)
+	}
+	// In a file, those without a name are numbered.
+	r = Import([]File{{Path: "all.txt", Data: []byte(awg("4.4.4.4:51820") + "\n" + awg("5.5.5.5:51820"))}})
+	if len(r.Items) != 2 || r.Items[0].Name == r.Items[1].Name {
+		t.Fatalf("got %+v", r)
 	}
 }

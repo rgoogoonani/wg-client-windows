@@ -347,7 +347,7 @@ func (d *desktop) registerLocal() *ui.Updates {
 	b.Handle("ui.saveFile", func(ctx context.Context, params json.RawMessage) (any, error) {
 		var p struct {
 			Name string `json:"name"`
-			Text string `json:"text"`
+			Data []byte `json:"data"` // base64
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, ui.CodedError("bad_request", "invalid parameters")
@@ -356,7 +356,10 @@ func (d *desktop) registerLocal() *ui.Updates {
 		if err != nil || path == "" {
 			return false, nil
 		}
-		return true, os.WriteFile(path, []byte(p.Text), 0o600)
+		if err := os.WriteFile(path, p.Data, 0o600); err != nil {
+			return nil, ui.CodedError("save_failed", err.Error())
+		}
+		return true, nil
 	})
 	b.Handle("ui.openURL", func(ctx context.Context, params json.RawMessage) (any, error) {
 		var p struct {

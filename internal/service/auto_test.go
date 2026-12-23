@@ -201,6 +201,39 @@ func TestGamingModeGivesSettingsBack(t *testing.T) {
 	}
 }
 
+// The mode on the home page must not promise what the user changed on the
+// apps page.
+func TestOwnSplitRulesLeaveTheMode(t *testing.T) {
+	h := newGameHarness(t)
+	var st store.Settings
+	apply := func(mode string) {
+		h.call(t, "mode.apply", map[string]any{"mode": mode, "gaming": map[string]any{"gameId": "testgame"}}, &st)
+	}
+	split := func(mode string, iran bool) string {
+		h.call(t, "settings.set", map[string]any{"split": map[string]any{"mode": mode, "apps": []map[string]string{{"kind": "name", "value": "a.exe"}}, "bypassIranIps": iran, "bypassIranDomains": iran}}, nil)
+		return h.core.Settings.Get().Mode
+	}
+	apply("everyday")
+	if m := split("off", true); m != store.ModeEveryday {
+		t.Errorf("same routes: %s", m)
+	}
+	if m := split("off", false); m != store.ModeCustom {
+		t.Errorf("Iranian sites through the VPN: %s", m)
+	}
+	apply("everyday")
+	if m := split("include", true); m != store.ModeCustom {
+		t.Errorf("only some programs: %s", m)
+	}
+	h.call(t, "settings.set", map[string]any{"killSwitch": true}, nil)
+	apply("gaming")
+	if m := split("include", false); m != store.ModeGaming {
+		t.Errorf("another program next to the game: %s", m)
+	}
+	if m := split("off", true); m != store.ModeCustom || !h.core.Settings.Get().KillSwitch {
+		t.Errorf("everything through the VPN: %s, kill switch %v", m, h.core.Settings.Get().KillSwitch)
+	}
+}
+
 // Downloads go through the VPN when there is one, and directly when the VPN
 // cannot reach the address.
 func TestDownloadsPreferTheVPN(t *testing.T) {
