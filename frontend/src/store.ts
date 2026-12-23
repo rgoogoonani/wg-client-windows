@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { ApiError, call, subscribe } from "./api/transport";
+import { ApiError, call, inWails, subscribe } from "./api/transport";
 import type {
   GameRanking,
   GamesInfo,
@@ -13,6 +13,7 @@ import type {
   SmartState,
   Status,
   UpdateInfo,
+  UpdateState,
 } from "./api/types";
 import { errorText, setLang, t, version, type MessageKey } from "./i18n";
 
@@ -59,6 +60,8 @@ export interface State {
   monitor: MonitorSnapshot | null;
   smart: SmartState;
   update: UpdateInfo | null; // the newest release, once known
+  updateState: UpdateState;
+  updateLater: string; // the version the user put off until the next start
   page: Page;
   toasts: Toast[];
   speed: { t: number; rx: number; tx: number }[]; // last 60 s of rates
@@ -83,6 +86,8 @@ let state: State = {
   monitor: null,
   smart: {},
   update: null,
+  updateState: { phase: "" },
+  updateLater: "",
   page: pageFromHash(),
   toasts: [],
   speed: [],
@@ -143,6 +148,15 @@ export async function act<T>(method: string, params?: unknown): Promise<T | unde
     return undefined;
   }
 }
+
+/** Opens a page in the user's browser. */
+export function openURL(url: string) {
+  if (inWails) act("ui.openURL", { url });
+  else window.open(url, "_blank", "noopener");
+}
+
+/** Downloads the newest version and starts its setup, which restarts the app. */
+export const installUpdate = () => act("ui.installUpdate");
 
 // ---- navigation ------------------------------------------------------------
 
@@ -237,6 +251,9 @@ async function loadAll() {
   call<UpdateInfo | null>("ui.update")
     .then((update) => update && setState({ update }))
     .catch(() => {});
+  call<UpdateState>("ui.updateState")
+    .then((updateState) => setState({ updateState }))
+    .catch(() => {});
 }
 
 // ---- events ----------------------------------------------------------------
@@ -317,7 +334,11 @@ export function onEvent(ev: ServiceEvent) {
       break;
     case "update":
       setState({ update: d as UpdateInfo });
-      if (d?.newer) toast(t("notify.update", { v: version(d.latest) }), "info", 8000);
+      // The home page has a card for it.
+      if (d?.newer && state.page !== "home") toast(t("notify.update", { v: version(d.latest) }), "info", 8000);
+      break;
+    case "updateState":
+      setState({ updateState: d as UpdateState });
       break;
     case "notify":
       if (d?.kind === "failover") {

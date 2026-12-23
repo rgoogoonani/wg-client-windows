@@ -82,7 +82,12 @@ describe("smart connect", () => {
 
 describe("updates and quota", () => {
   it("remembers a new version and says so", () => {
-    onEvent({ type: "update", data: { current: "1.0.0", latest: "1.0.1", newer: true, url: "u" } });
+    const ev = { type: "update", data: { current: "1.0.0", latest: "1.0.1", newer: true, url: "u" } };
+    setState({ page: "home", toasts: [] });
+    onEvent(ev);
+    expect(getState().toasts).toEqual([]); // the home page shows a card
+    setState({ page: "configs" });
+    onEvent(ev);
     expect(getState().update?.newer).toBe(true);
     expect(getState().toasts.at(-1)?.text).toContain("۱.۰.۱");
   });

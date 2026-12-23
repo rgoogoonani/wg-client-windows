@@ -23,5 +23,8 @@ const PipeName = `\\.\pipe\GreenPingClient\service`
 // ReleasesAPI lists published releases (used for update checks).
 const ReleasesAPI = "https://api.github.com/repos/rgoogoonani/wg-client/releases"
 
+// ReleasesPage shows them; its feed and files are used as well.
+const ReleasesPage = "https://github.com/rgoogoonani/wg-client/releases"
+
 // ReleaseTagPrefix selects Windows releases among the shared releases.
 const ReleaseTagPrefix = "windows-v"

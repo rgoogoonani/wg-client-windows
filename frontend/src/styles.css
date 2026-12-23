@@ -1385,6 +1385,12 @@ html[dir="rtl"] .bar-fill {
   }
   .nav-item {
     justify-content: center;
+    position: relative;
+  }
+  .nav-item .badge {
+    position: absolute;
+    top: 6px;
+    inset-inline-end: 6px;
   }
   .home {
     grid-template-columns: 1fr;
@@ -1416,6 +1422,37 @@ html[dir="rtl"] .bar-fill {
 .best-card {
   border-color: rgba(251, 191, 36, 0.45);
   background: linear-gradient(135deg, rgba(251, 191, 36, 0.12), rgba(var(--accent-rgb), 0.1)), var(--glass);
+}
+.update-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  grid-column: 1 / -1;
+  border-color: rgba(var(--accent-2-rgb), 0.45);
+}
+.update-card > .grow {
+  flex: 1;
+}
+.error-text {
+  color: var(--bad);
+}
+:root[data-theme="light"] .error-text {
+  color: #b91c1c;
+}
+.notes {
+  max-height: min(420px, 60vh);
+  overflow: auto;
+  user-select: text;
+}
+.notes h4 {
+  margin: 14px 0 6px;
+}
+.notes p {
+  margin: 6px 0;
+}
+.notes .note-item {
+  display: list-item;
+  margin-inline-start: 20px;
 }
 .chip.click.on {
   color: var(--ink-1);

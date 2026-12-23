@@ -28,7 +28,16 @@ func runDevUI(dir, addr string) error {
 		sock = `\\.\pipe\GreenPingClient\dev`
 	}
 	b := ui.NewBridge(ipc.NewClient(ipc.Dialer(sock)))
-	ui.RegisterCommon(b, func() map[string]any { return map[string]any{"dev": true} })
+	updates := ui.RegisterCommon(b, func() map[string]any { return map[string]any{"dev": true} })
+	// WGC_DEV_RELEASES is a server that stands in for GitHub (tools/devreleases).
+	if url := os.Getenv("WGC_DEV_RELEASES"); url != "" {
+		ui.ReleasesURL, ui.ReleasesPage = url+"/repos/rgoogoonani/wg-client/releases", url+"/rgoogoonani/wg-client/releases"
+		updates.Dir = filepath.Join(dir, "updates")
+		updates.Start = func(setup string) error {
+			fmt.Println("would start", setup)
+			return nil
+		}
+	}
 	b.Handle("ui.apps", func(ctx context.Context, _ json.RawMessage) (any, error) { return devApps(), nil })
 	notInBrowser := func(ctx context.Context, _ json.RawMessage) (any, error) {
 		return nil, ui.CodedError("unsupported", "only available in the desktop app")
