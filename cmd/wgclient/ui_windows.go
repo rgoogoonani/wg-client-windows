@@ -93,7 +93,7 @@ func runWindowsUI() error {
 		d.win.Hide()
 	})
 
-	d.registerLocal()
+	updates := d.registerLocal()
 	d.setupTray()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -107,6 +107,15 @@ func runWindowsUI() error {
 	}()
 	d.bridge.OnEvent = d.onServiceEvent
 	go d.bridge.Run(ctx)
+	go updates.Watch(ctx, func(info ui.UpdateInfo) {
+		var s struct {
+			Notifications bool `json:"notifications"`
+		}
+		if d.call("settings.get", nil, &s) != nil || !s.Notifications {
+			return
+		}
+		d.notify(mustJSON(map[string]any{"kind": "update", "data": map[string]string{"version": info.Latest}}))
+	})
 	return d.app.Run()
 }
 
@@ -224,6 +233,9 @@ func (d *desktop) redraw() {
 	if v.Active {
 		m.Add(v.Labels["disconnect"]).OnClick(func(*application.Context) { go d.call("tunnel.disconnect", nil, nil) })
 	} else {
+		if v.Blocked {
+			m.Add(v.Labels["unblock"]).OnClick(func(*application.Context) { go d.call("tunnel.disconnect", nil, nil) })
+		}
 		m.Add(v.Labels["connect"]).OnClick(func(*application.Context) { go d.connectLast() })
 		m.Add(v.Labels["smart"]).OnClick(func(*application.Context) { go d.call("tunnel.smartConnect", map[string]any{}, nil) })
 	}
@@ -270,7 +282,7 @@ func (d *desktop) connectLast() {
 // notify shows a desktop notification while the window is not in front
 // (the window shows its own messages).
 func (d *desktop) notify(data json.RawMessage) {
-	if d.win.IsVisible() && !d.win.IsMinimised() {
+	if d.win.IsVisible() && d.win.IsFocused() {
 		return
 	}
 	title, body := d.state.notification(data, func(id string) string {
@@ -294,16 +306,21 @@ func (d *desktop) notify(data json.RawMessage) {
 }
 
 // registerLocal adds the ui.* methods answered by the app process.
-func (d *desktop) registerLocal() {
+func (d *desktop) registerLocal() *ui.Updates {
 	b := d.bridge
-	ui.RegisterCommon(b, func() map[string]any { return map[string]any{"desktop": true} })
+	updates := ui.RegisterCommon(b, func() map[string]any { return map[string]any{"desktop": true} })
 	b.Handle("ui.apps", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		apps := winapps.List()
 		out := make([]ui.AppInfo, 0, len(apps))
 		for i, a := range apps {
 			info := ui.AppInfo{Name: a.Name, Path: a.Path, Running: a.Running, Source: a.Source}
-			if i < 300 {
-				info.Icon = iconURL(a.Path)
+			icon := a.Path
+			if a.Folder {
+				info.Kind = "folder"
+				icon = a.IconPath
+			}
+			if i < 300 && icon != "" {
+				info.Icon = iconURL(icon)
 			}
 			out = append(out, info)
 		}
@@ -388,6 +405,7 @@ func (d *desktop) registerLocal() {
 		go d.app.Quit()
 		return nil, nil
 	})
+	return updates
 }
 
 func baseName(p string) string {

@@ -19,6 +19,36 @@ function scaled(v: number, base: number, names: string[]): [string, string] {
   return [digits(n.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")), names[i]];
 }
 
+/** Reads a number typed with English, Persian or Arabic digits (NaN: none). */
+export function parseNumber(s: string): number {
+  const v = asciiDigits(s).replace(/[٫,،/]/g, ".").trim();
+  return /^\d+(\.\d*)?$|^\.\d+$/.test(v) ? Number(v) : NaN;
+}
+
+export function asciiDigits(s: string): string {
+  return s.replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
+}
+
+/** Splits typed IP addresses; null when one of them is not an address. */
+export function parseIPs(s: string): string[] | null {
+  const list = asciiDigits(s)
+    .split(/[\s,،;]+/)
+    .filter(Boolean);
+  return list.every(isIP) ? list : null;
+}
+
+function isIP(s: string): boolean {
+  if (!s.includes(":")) {
+    const parts = s.split(".");
+    return parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((h) => (h ? h.split(":") : []));
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return false;
+  return halves.length === 2 ? groups.length < 8 : groups.length === 8;
+}
+
 /** One unit for a whole chart axis: values are divided by div. */
 export function axisUnit(max: number, kind: "bytes" | "rate"): { div: number; unit: string } {
   const names = kind === "bytes" ? units[lang()] : rateUnits[lang()];

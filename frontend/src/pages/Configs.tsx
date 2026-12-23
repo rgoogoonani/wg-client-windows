@@ -1,12 +1,12 @@
-import { Download, FlaskConical, KeyRound, MoreVertical, Pencil, Plus, Search, Star, Trash2, Type, Layers, Power } from "lucide-react";
+import { Download, FlaskConical, Gauge, KeyRound, MoreVertical, Pencil, Plus, Search, Star, Trash2, Type, Layers, Power } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { Profile } from "../api/types";
 import { ImportDialog } from "../components/Dialogs";
 import { Confirm, Empty, Glass, GradeBadge, LevelDot, MenuButton, Modal, ProtoBadge, Segmented, Spinner, avatarStyle, initials } from "../components/ui";
 import { inWails } from "../api/transport";
-import { problemText, t } from "../i18n";
-import { bytes, ms as fmtMs } from "../lib/format";
-import { act, connect, credentialsFor, disconnect, setState, toast, useStore } from "../store";
+import { digits, problemText, t } from "../i18n";
+import { bytes, ms as fmtMs, parseNumber } from "../lib/format";
+import { act, connect, disconnect, setState, toast, useStore } from "../store";
 
 function RenameDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
   const [name, setName] = useState(p.name);
@@ -76,6 +76,72 @@ function EditDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
   );
 }
 
+const GB = 1024 ** 3;
+
+/** The data limit the user bought: a notice comes before it is used up. */
+function QuotaDialog({ p, onClose }: { p: Profile; onClose: () => void }) {
+  const [amount, setAmount] = useState(p.quota?.limitBytes ? String(Math.round((p.quota.limitBytes / GB) * 100) / 100) : "");
+  const [period, setPeriod] = useState<"month" | "total">(p.quota?.period ?? "month");
+  const [day, setDay] = useState(p.quota?.resetDay || 1);
+  const gb = parseNumber(amount);
+  const save = async (quota: Partial<Profile> | { noQuota: true }) => {
+    if (await act("profiles.update", { id: p.id, ...quota })) onClose();
+  };
+  return (
+    <Modal
+      title={`${t("configs.quota")}: ${p.name}`}
+      onClose={onClose}
+      actions={
+        <>
+          {p.quota && (
+            <button className="btn ghost" onClick={() => save({ noQuota: true })}>
+              {t("configs.quotaRemove")}
+            </button>
+          )}
+          <span style={{ flex: 1 }} />
+          <button className="btn ghost" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          <button className="btn primary" disabled={!(gb > 0)} onClick={() => save({ quota: { limitBytes: Math.round(gb * GB), period, resetDay: day } })}>
+            {t("common.save")}
+          </button>
+        </>
+      }
+    >
+      <div className="col">
+        <label className="col" style={{ gap: 6 }}>
+          <span className="small muted">{t("configs.quotaAmount")}</span>
+          <input className="field ltr num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+        </label>
+        <div className="col" style={{ gap: 6 }}>
+          <span className="small muted">{t("configs.quotaPeriod")}</span>
+          <Segmented
+            value={period}
+            onChange={setPeriod}
+            options={[
+              { value: "month", label: t("configs.quotaMonth") },
+              { value: "total", label: t("configs.quotaTotal") },
+            ]}
+          />
+        </div>
+        {period === "month" && (
+          <label className="row" style={{ gap: 8 }}>
+            <span className="small muted">{t("configs.quotaDay")}</span>
+            <select className="field" style={{ width: "auto" }} value={day} onChange={(e) => setDay(Number(e.target.value))}>
+              {Array.from({ length: 28 }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  {digits(i + 1)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="muted small">{t("configs.quotaHint")}</div>
+      </div>
+    </Modal>
+  );
+}
+
 async function exportProfile(p: Profile) {
   const files = await act<Record<string, string>>("profiles.export", { ids: [p.id] });
   if (!files) return;
@@ -95,12 +161,12 @@ async function exportProfile(p: Profile) {
 function Row({ p, rank }: { p: Profile; rank?: number }) {
   const status = useStore((s) => s.status);
   const q = useStore((s) => s.quality[p.id]);
-  const [dlg, setDlg] = useState<"rename" | "edit" | "delete" | null>(null);
+  const [dlg, setDlg] = useState<"rename" | "edit" | "quota" | "delete" | null>(null);
   const active = status.profileId === p.id && status.state !== "disconnected";
   const quota = p.quota && p.quota.limitBytes > 0 ? p.quota : undefined;
   return (
     <div className={`item ${active && status.state === "connected" ? "active" : ""}`}>
-      {rank !== undefined && <span className={`rank ${rank === 1 ? "first" : ""}`}>{rank}</span>}
+      {rank !== undefined && <span className={`rank ${rank === 1 ? "first" : ""}`}>{digits(rank)}</span>}
       <span className="avatar" style={avatarStyle(p.name)}>
         {initials(p.name)}
       </span>
@@ -163,8 +229,9 @@ function Row({ p, rank }: { p: Profile; rank?: number }) {
           { label: t("configs.favorite"), icon: <Star size={15} />, onClick: () => act("profiles.update", { id: p.id, favorite: !p.favorite }) },
           { label: t("configs.rename"), icon: <Type size={15} />, onClick: () => setDlg("rename") },
           { label: t("configs.edit"), icon: <Pencil size={15} />, onClick: () => setDlg("edit") },
+          { label: t("configs.setQuota"), icon: <Gauge size={15} />, onClick: () => setDlg("quota") },
           ...(p.protocol === "openvpn"
-            ? [{ label: t("login.title", { name: "" }).trim(), icon: <KeyRound size={15} />, onClick: () => ((credentialsFor.value = p), setState({})) }]
+            ? [{ label: t("login.open"), icon: <KeyRound size={15} />, onClick: () => setState({ login: p }) }]
             : []),
           { label: t("configs.share"), icon: <Download size={15} />, onClick: () => exportProfile(p) },
           { label: t("configs.delete"), icon: <Trash2 size={15} />, onClick: () => setDlg("delete"), danger: true },
@@ -172,6 +239,7 @@ function Row({ p, rank }: { p: Profile; rank?: number }) {
       />
       {dlg === "rename" && <RenameDialog p={p} onClose={() => setDlg(null)} />}
       {dlg === "edit" && <EditDialog p={p} onClose={() => setDlg(null)} />}
+      {dlg === "quota" && <QuotaDialog p={p} onClose={() => setDlg(null)} />}
       {dlg === "delete" && <Confirm danger text={t("configs.deleteConfirm", { name: p.name })} onClose={() => setDlg(null)} onYes={() => act("profiles.delete", { ids: [p.id] })} />}
     </div>
   );

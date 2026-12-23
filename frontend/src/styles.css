@@ -852,6 +852,24 @@ html[dir="ltr"] .toasts {
   color: var(--ink-3);
   font-size: 13px;
 }
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  text-align: start;
+}
+.nav-item .badge {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-inline-start: auto;
+}
 .stat-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

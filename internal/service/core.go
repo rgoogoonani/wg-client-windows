@@ -455,7 +455,12 @@ func (c *Core) registerMethods() {
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"profile": c.view(prof), "text": sec.Text, "username": sec.Username, "hasPassword": sec.Password != ""}, nil
+			out := map[string]any{"profile": c.view(prof), "text": sec.Text, "username": sec.Username, "hasPassword": sec.Password != ""}
+			// What a login dialog has to ask for.
+			if parsed, err := config.Parse(sec.Text, nil); err == nil && parsed.OVPN != nil {
+				out["asksLogin"], out["asksKeyPassword"] = parsed.OVPN.AsksLogin, parsed.OVPN.NeedsKeyPassword || parsed.OVPN.KeyMayAsk
+			}
+			return out, nil
 		}),
 		"profiles.import": typed(func(ctx context.Context, p ImportParams) (ImportResult, error) {
 			skipDup := p.SkipDuplicates == nil || *p.SkipDuplicates

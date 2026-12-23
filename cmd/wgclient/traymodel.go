@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/app"
@@ -19,8 +20,10 @@ var trayText = map[string]map[string]string{
 		"reconnecting": "در حال اتصال دوباره…",
 		"disconnected": "وصل نیست",
 		"error":        "اتصال ناموفق",
+		"blocked":      "اینترنت بسته است (کیل‌سوییچ)",
 		"connect":      "اتصال",
 		"disconnect":   "قطع اتصال",
+		"unblock":      "باز کردن اینترنت",
 		"smart":        "اتصال هوشمند",
 		"configs":      "کانفیگ‌ها",
 		"open":         "باز کردن Green Ping Client",
@@ -30,9 +33,11 @@ var trayText = map[string]map[string]string{
 		"n.connected":    "به «%s» وصل شدید",
 		"n.reconnected":  "اتصال «%s» دوباره برقرار شد",
 		"n.disconnected": "اتصال «%s» قطع شد",
+		"n.blocked":      "اتصال «%s» قطع شد و کیل‌سوییچ اینترنت را بسته است",
 		"n.quota80":      "۸۰٪ حجم «%s» مصرف شد",
 		"n.quota100":     "حجم «%s» تمام شد",
 		"n.failover":     "کانفیگ قبلی کار نکرد؛ به «%s» وصل شدید",
+		"n.update":       "نسخه %s آماده است",
 	},
 	"en": {
 		"connected":    "Connected",
@@ -40,8 +45,10 @@ var trayText = map[string]map[string]string{
 		"reconnecting": "Reconnecting…",
 		"disconnected": "Not connected",
 		"error":        "Connection failed",
+		"blocked":      "Internet closed (kill switch)",
 		"connect":      "Connect",
 		"disconnect":   "Disconnect",
+		"unblock":      "Open the internet",
 		"smart":        "Smart connect (fastest)",
 		"configs":      "Configs",
 		"open":         "Open Green Ping Client",
@@ -51,9 +58,11 @@ var trayText = map[string]map[string]string{
 		"n.connected":    "Connected to “%s”",
 		"n.reconnected":  "“%s” is connected again",
 		"n.disconnected": "“%s” was disconnected",
+		"n.blocked":      "“%s” was disconnected and the kill switch closed the internet",
 		"n.quota80":      "80%% of the data limit of “%s” is used",
 		"n.quota100":     "The data limit of “%s” is used up",
 		"n.failover":     "The previous config stopped working; switched to “%s”",
+		"n.update":       "Version %s is available",
 	},
 }
 
@@ -65,6 +74,7 @@ type trayState struct {
 	state     string
 	profileID string
 	profile   string
+	blocked   bool // the kill switch keeps the internet closed
 	profiles  []trayProfile
 }
 
@@ -81,6 +91,7 @@ type trayView struct {
 	Status  string
 	Busy    bool
 	Active  bool // connected or on the way: the button disconnects
+	Blocked bool // failed with the internet closed: a button opens it
 	Configs []trayProfile
 	Current string
 	Labels  map[string]string
@@ -112,12 +123,13 @@ func (t *trayState) apply(typ string, data json.RawMessage) bool {
 			State       string `json:"state"`
 			ProfileID   string `json:"profileId"`
 			ProfileName string `json:"profileName"`
+			Blocked     bool   `json:"blocked"`
 		}
 		if json.Unmarshal(data, &v) != nil {
 			return false
 		}
-		changed := v.State != t.state || v.ProfileID != t.profileID || v.ProfileName != t.profile
-		t.state, t.profileID, t.profile = v.State, v.ProfileID, v.ProfileName
+		changed := v.State != t.state || v.ProfileID != t.profileID || v.ProfileName != t.profile || v.Blocked != t.blocked
+		t.state, t.profileID, t.profile, t.blocked = v.State, v.ProfileID, v.ProfileName, v.Blocked
 		return changed
 	case "settings":
 		var v struct {
@@ -143,7 +155,7 @@ func (t *trayState) view() trayView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	v := trayView{Icon: "off", Configs: append([]trayProfile(nil), t.profiles...), Current: t.profileID, Labels: map[string]string{}}
-	for _, k := range []string{"connect", "disconnect", "smart", "configs", "open", "quit"} {
+	for _, k := range []string{"connect", "disconnect", "unblock", "smart", "configs", "open", "quit"} {
 		v.Labels[k] = t.text(k)
 	}
 	state := t.state
@@ -156,14 +168,18 @@ func (t *trayState) view() trayView {
 	case "connecting", "reconnecting", "disconnecting":
 		v.Icon, v.Active, v.Busy = "busy", true, true
 	case "error":
-		v.Icon = "err"
+		v.Icon, v.Blocked = "err", t.blocked
 	}
 	v.Status = t.text(state)
+	if v.Blocked {
+		v.Status += " · " + t.text("blocked")
+	}
 	if v.Status == "" {
 		v.Status = t.text("disconnected")
 	}
 	if !t.serviceUp {
 		v.Icon, v.Status, v.Active = "err", t.text("serviceDown"), false
+		v.Blocked = false
 	}
 	if t.profile != "" && (state == "connected" || v.Busy) && t.serviceUp {
 		v.Status += ": " + t.profile
@@ -182,6 +198,8 @@ func (t *trayState) notification(data json.RawMessage, nameOf func(id string) st
 		Data struct {
 			Profile string `json:"profile"`
 			To      string `json:"to"`
+			Blocked bool   `json:"blocked"`
+			Version string `json:"version"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &v) != nil {
@@ -193,9 +211,27 @@ func (t *trayState) notification(data json.RawMessage, nameOf func(id string) st
 	if v.Kind == "failover" && nameOf != nil {
 		name = nameOf(v.Data.To)
 	}
+	if v.Kind == "disconnected" && v.Data.Blocked {
+		v.Kind = "blocked"
+	}
+	if v.Kind == "update" {
+		name = persianDigits(t.lang, v.Data.Version)
+	}
 	tmpl := t.text("n." + v.Kind)
 	if tmpl == "" || name == "" {
 		return "", ""
 	}
 	return app.Name, fmt.Sprintf(tmpl, name)
+}
+
+func persianDigits(lang, s string) string {
+	if lang == "en" {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return '۰' + r - '0'
+		}
+		return r
+	}, s)
 }

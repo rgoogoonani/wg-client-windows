@@ -122,7 +122,7 @@ export function AppPicker({
           </div>
         ) : (
           list.map((a) => {
-            const rule: AppRule = { kind: "exe", value: a.path, label: a.name };
+            const rule: AppRule = { kind: a.kind ?? "exe", value: a.path, label: a.name };
             const has = chosen.has(ruleKey(rule));
             return (
               <div key={a.path} className="item compact">

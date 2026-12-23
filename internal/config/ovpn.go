@@ -29,10 +29,16 @@ type OVPNConfig struct {
 	// Username / Password come from an inline <auth-user-pass> block or a
 	// referenced credentials file; they are removed from Text.
 	Username, Password string
-	// NeedsKeyPassword is true when the private key is encrypted (askpass).
+	// AsksLogin is true when the server wants a username and password,
+	// whether they are known or not.
+	AsksLogin bool
+	// NeedsKeyPassword is true when the private key is encrypted.
 	NeedsKeyPassword bool
-	Dev              string // "tun" or "tap"
-	Warnings         []string
+	// KeyMayAsk is true for keys that do not show whether they are
+	// encrypted (PKCS #12).
+	KeyMayAsk bool
+	Dev       string // "tun" or "tap"
+	Warnings  []string
 }
 
 // FileLookup returns the content of a file referenced by a config (for example
@@ -209,7 +215,7 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 	var remotes []pendingRemote
 	isClient, hasPull, hasTLSClient := false, false, false
 	hasCA, hasCert, hasKey, hasPKCS12, hasSecret := false, false, false, false, false
-	authUserPass := false
+	authUserPass, askpass := false, false
 	inConnection := false
 	connProto, connPort, connFirst := "", "", 0
 
@@ -421,7 +427,7 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 			}
 			continue // re-added below without a file argument
 		case "askpass":
-			cfg.NeedsKeyPassword = true
+			askpass = true
 			args = args[:1]
 		case "http-proxy":
 			// http-proxy host port [authfile|auto|auto-nct] [method]
@@ -529,7 +535,12 @@ func ParseOVPN(text string, lookup FileLookup) (*OVPNConfig, error) {
 	}
 	if authUserPass {
 		out.WriteString("auth-user-pass\n")
+		cfg.AsksLogin = true
 		cfg.NeedsCredentials = cfg.Username == "" || cfg.Password == ""
+	}
+	cfg.KeyMayAsk = hasPKCS12
+	if askpass && hasPKCS12 {
+		cfg.NeedsKeyPassword = true
 	}
 	cfg.Text = out.String() + tail.String()
 	return cfg, nil

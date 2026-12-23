@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { axisUnit, bytes, duration, ms, pct, rate, tick } from "./format";
+import { axisUnit, bytes, duration, ms, parseIPs, parseNumber, pct, rate, tick } from "./format";
 
 afterEach(() => setLang("fa"));
 
@@ -20,6 +20,22 @@ describe("bytes and rates", () => {
     expect(bytes(1536)).toBe("۱٫۵ کیلوبایت");
     expect(rate(125_000)).toBe("۱ مگابیت/ثانیه");
     expect(pct(2.34)).toBe("٪۲٫۳");
+  });
+});
+
+describe("typed values", () => {
+  it("reads numbers in any digits", () => {
+    expect(parseNumber("50")).toBe(50);
+    expect(parseNumber(" ۲٫۵ ")).toBe(2.5);
+    expect(parseNumber("٣٠")).toBe(30);
+    for (const bad of ["", "abc", "1.2.3", "-5"]) expect(parseNumber(bad)).toBeNaN();
+  });
+
+  it("accepts only real IP addresses", () => {
+    expect(parseIPs("1.1.1.1، ۸.۸.۸.۸")).toEqual(["1.1.1.1", "8.8.8.8"]);
+    expect(parseIPs("2606:4700:4700::1111 ::1")).toEqual(["2606:4700:4700::1111", "::1"]);
+    expect(parseIPs("")).toEqual([]);
+    for (const bad of ["999.1.1.1", "1.1.1", "dns.google", ":", "1::2::3", "1:2:3", "01.1.1.1"]) expect(parseIPs(bad), bad).toBeNull();
   });
 });
 

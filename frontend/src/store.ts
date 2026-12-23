@@ -10,9 +10,11 @@ import type {
   Profile,
   ServiceEvent,
   Settings,
+  SmartState,
   Status,
+  UpdateInfo,
 } from "./api/types";
-import { errorText, setLang, t, type MessageKey } from "./i18n";
+import { errorText, setLang, t, version, type MessageKey } from "./i18n";
 
 /** The profile id of measurements made without the VPN. */
 export const DIRECT = "direct";
@@ -55,12 +57,14 @@ export interface State {
   gameTest: GameTestState;
   regionTest: RegionTestState;
   monitor: MonitorSnapshot | null;
-  smart: { state?: string; profileId?: string; error?: string };
+  smart: SmartState;
+  update: UpdateInfo | null; // the newest release, once known
   page: Page;
   toasts: Toast[];
   speed: { t: number; rx: number; tx: number }[]; // last 60 s of rates
   dragging: boolean;
   autoGameTest: boolean; // start the game test when the Games page opens
+  login: Profile | null; // waiting for a username and password (login dialog)
 }
 
 const initialStatus: Status = { state: "disconnected", rx: 0, tx: 0, rxRate: 0, txRate: 0, split: false, killSwitch: false };
@@ -78,11 +82,13 @@ let state: State = {
   regionTest: { running: false, items: [] },
   monitor: null,
   smart: {},
+  update: null,
   page: pageFromHash(),
   toasts: [],
   speed: [],
   dragging: false,
   autoGameTest: false,
+  login: null,
 };
 
 function pageFromHash(): Page {
@@ -214,10 +220,22 @@ async function loadAll() {
     call<Status>("status.get").catch(() => initialStatus),
     call<Record<string, ProbeResult>>("quality.get").catch(() => ({})),
   ]);
-  setState({ info, status, quality: quality ?? {} });
+  // Whatever ran in a service that went away does not run any more.
+  setState((s) => ({
+    info,
+    status,
+    quality: quality ?? {},
+    smart: {},
+    probing: false,
+    gameTest: { ...s.gameTest, running: false },
+    regionTest: { ...s.regionTest, running: false },
+  }));
   await Promise.all([loadProfiles(), loadSettings()]);
   call<GamesInfo>("games.list")
     .then((games) => setState({ games: normalizeGames(games) }))
+    .catch(() => {});
+  call<UpdateInfo | null>("ui.update")
+    .then((update) => update && setState({ update }))
     .catch(() => {});
 }
 
@@ -277,7 +295,10 @@ export function onEvent(ev: ServiceEvent) {
     case "gameregions":
       if (d?.state === "start") setState({ regionTest: { running: true, gameId: d.gameId, profileId: d.profileId, items: [] } });
       else if (d?.state === "done")
-        setState((s) => ({ regionTest: { ...s.regionTest, running: false, error: d.error, items: d.ranking ?? s.regionTest.items } }));
+        setState((s) => ({
+          regionTest: { ...s.regionTest, running: false, error: d.error ? errorText(d.errorCode, d.error) : undefined, items: d.ranking ?? s.regionTest.items },
+        }));
+      else if (d?.state === "cancelled") setState((s) => ({ regionTest: { ...s.regionTest, running: false } }));
       else if (d?.regionId && d?.result)
         setState((s) => ({ regionTest: { ...s.regionTest, items: [...s.regionTest.items, { regionId: d.regionId, result: d.result }] } }));
       break;
@@ -290,13 +311,20 @@ export function onEvent(ev: ServiceEvent) {
       setState({ monitor: d as MonitorSnapshot });
       break;
     case "smart":
-      setState({ smart: d ?? {} });
-      if (d?.state === "failed") toast(d.error ? `${t("home.smart")}: ${d.error}` : t("err.unknown"), "error");
+      // Done, failed and cancelled all end it; the status tells the rest.
+      setState({ smart: d?.state === "testing" || d?.state === "connecting" ? { state: d.state, profileId: d.profileId } : {} });
+      if (d?.state === "failed") toast(errorText(d.errorCode, d.error), "error", 6500);
+      break;
+    case "update":
+      setState({ update: d as UpdateInfo });
+      if (d?.newer) toast(t("notify.update", { v: version(d.latest) }), "info", 8000);
       break;
     case "notify":
       if (d?.kind === "failover") {
         const name = state.profiles.find((p) => p.id === d.data?.to)?.name ?? "";
         toast(t("notify.failover", { name }), "info", 8000);
+      } else if (d?.kind === "quota80" || d?.kind === "quota100") {
+        toast(t(`notify.${d.kind}` as MessageKey, { name: d.data?.profile ?? "" }), "info", 8000);
       }
       break;
   }
@@ -319,9 +347,7 @@ export function connect(id?: string) {
   if (!target) return;
   const p = state.profiles.find((x) => x.id === target);
   if (p?.needsCredentials) {
-    setState({});
-    credentialsFor.value = p;
-    emit();
+    setState({ login: p });
     return;
   }
   act("tunnel.connect", { id: target });
@@ -331,14 +357,12 @@ export function disconnect() {
   act("tunnel.disconnect");
 }
 
-export function smartConnect() {
+export async function smartConnect() {
   const g = state.settings?.mode === "gaming" ? state.settings.gaming : undefined;
   setState({ smart: { state: "testing" } });
-  act("tunnel.smartConnect", g?.gameId ? { gameId: g.gameId, regionId: g.regionId ?? "" } : {});
+  const params = g?.gameId ? { gameId: g.gameId, regionId: g.regionId ?? "" } : {};
+  if ((await act("tunnel.smartConnect", params)) === undefined) setState({ smart: {} });
 }
-
-/** The profile waiting for a username and password (login dialog). */
-export const credentialsFor: { value: Profile | null } = { value: null };
 
 export async function importFiles(files: File[]) {
   const enc = await Promise.all(

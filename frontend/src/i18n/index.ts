@@ -25,6 +25,11 @@ export function digits(s: string | number): string {
   return str.replace(/[0-9]/g, (d) => faDigits[Number(d)]).replace(/(\d|[۰-۹])\.(?=[0-9۰-۹])/g, "$1٫");
 }
 
+/** Version numbers keep their dots: 1.0.2 is not a decimal number. */
+export function version(v: string): string {
+  return current === "fa" ? v.replace(/[0-9]/g, (d) => faDigits[Number(d)]) : v;
+}
+
 export function t(key: MessageKey, vars?: Record<string, string | number>): string {
   let s = dicts[current][key] ?? en[key] ?? key;
   if (vars) {

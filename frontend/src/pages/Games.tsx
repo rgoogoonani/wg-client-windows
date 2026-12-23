@@ -229,7 +229,8 @@ export default function GamesPage() {
   const run = () => {
     if (!game || !region) return;
     setState({ gameTest: { running: true, gameId: game.id, regionId: region.id, total: profiles.length, done: 0, entries: [] } });
-    act("games.test", { gameId: game.id, regionId: region.id, ids: [], direct: true });
+    const started = act("games.test", { gameId: game.id, regionId: region.id, ids: [], direct: true });
+    started.then((r) => r === undefined && setState((s) => ({ gameTest: { ...s.gameTest, running: false } })));
     if (settings?.mode === "gaming" && settings.gaming.gameId !== game.id) return;
     // Remember the choice for gaming mode and smart connect.
     if (settings && (settings.gaming.gameId !== game.id || settings.gaming.regionId !== region.id))

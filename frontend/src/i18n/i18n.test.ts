@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { en } from "./en";
 import { fa } from "./fa";
-import { digits, errorText, local, problemText, setLang, t } from "./index";
+import { digits, errorText, local, problemText, setLang, t, version } from "./index";
 
 afterEach(() => setLang("fa"));
 
@@ -26,6 +26,12 @@ describe("helpers", () => {
     expect(digits("12.5 ms")).toBe("۱۲٫۵ ms");
     setLang("en");
     expect(digits("12.5 ms")).toBe("12.5 ms");
+  });
+
+  it("keeps the dots of versions", () => {
+    expect(version("1.0.2-beta.10")).toBe("۱.۰.۲-beta.۱۰");
+    setLang("en");
+    expect(version("1.0.2")).toBe("1.0.2");
   });
 
   it("fills placeholders", () => {

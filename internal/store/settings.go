@@ -192,6 +192,8 @@ func OpenSettings(dir string) (*SettingsStore, error) {
 		s := DefaultSettings()
 		if json.Unmarshal(b, &s) == nil {
 			ss.cur = s
+		} else {
+			_ = os.Rename(ss.path, ss.path+".corrupt") // kept for inspection
 		}
 	}
 	ss.cur.Normalize()

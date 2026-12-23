@@ -45,7 +45,8 @@ type Profile struct {
 	Quota      *Quota          `json:"quota,omitempty"`
 	Warnings   []string        `json:"warnings,omitempty"`
 	// NeedsCredentials is set for OpenVPN profiles that require a username
-	// and password which have not been provided yet.
+	// and password, or the password of their private key, which have not
+	// been provided yet.
 	NeedsCredentials bool `json:"needsCredentials,omitempty"`
 	// FullTunnel is true when the profile routes all traffic.
 	FullTunnel bool `json:"fullTunnel"`
@@ -233,11 +234,20 @@ func metaFromParsed(p *Profile, parsed *config.Parsed) {
 	case parsed.WG != nil:
 		v4, v6 := parsed.WG.HasDefaultRoute()
 		p.FullTunnel = v4 || v6
-		p.NeedsCredentials = false
 	case parsed.OVPN != nil:
 		// The server usually pushes redirect-gateway; assume a full tunnel.
 		p.FullTunnel = true
 	}
+}
+
+// loginMissing reports whether the user has to enter something before this
+// config can connect.
+func loginMissing(parsed *config.Parsed, sec Secret) bool {
+	ov := parsed.OVPN
+	if ov == nil {
+		return false
+	}
+	return ov.NeedsCredentials && (sec.Username == "" || sec.Password == "") || ov.NeedsKeyPassword && sec.KeyPassword == ""
 }
 
 func secretFromParsed(parsed *config.Parsed) Secret {
@@ -271,9 +281,7 @@ func (s *Store) AddWith(name string, parsed *config.Parsed, extra func(*Profile)
 	}
 	metaFromParsed(p, parsed)
 	sec := secretFromParsed(parsed)
-	if parsed.OVPN != nil {
-		p.NeedsCredentials = parsed.OVPN.NeedsCredentials
-	}
+	p.NeedsCredentials = loginMissing(parsed, sec)
 	if extra != nil {
 		extra(p)
 	}
@@ -364,17 +372,18 @@ func (s *Store) UpdateConfig(id string, parsed *config.Parsed, keepCredentials b
 		return Profile{}, err
 	}
 	sec := secretFromParsed(parsed)
-	if keepCredentials && sec.Username == "" {
-		sec.Username, sec.Password, sec.KeyPassword = old.Username, old.Password, old.KeyPassword
+	if keepCredentials {
+		if sec.Username == "" {
+			sec.Username, sec.Password = old.Username, old.Password
+		}
+		sec.KeyPassword = old.KeyPassword
 	}
 	if err := s.writeSecret(id, sec); err != nil {
 		return Profile{}, err
 	}
 	return s.Update(id, func(p *Profile) error {
 		metaFromParsed(p, parsed)
-		if parsed.OVPN != nil {
-			p.NeedsCredentials = parsed.OVPN.NeedsCredentials && (sec.Username == "" || sec.Password == "")
-		}
+		p.NeedsCredentials = loginMissing(parsed, sec)
 		return nil
 	})
 }
@@ -385,12 +394,16 @@ func (s *Store) SetCredentials(id, username, password, keyPassword string) error
 	if err != nil {
 		return err
 	}
+	parsed, err := config.Parse(sec.Text, nil)
+	if err != nil {
+		return err
+	}
 	sec.Username, sec.Password, sec.KeyPassword = username, password, keyPassword
 	if err := s.writeSecret(id, sec); err != nil {
 		return err
 	}
 	_, err = s.Update(id, func(p *Profile) error {
-		p.NeedsCredentials = username == "" || password == ""
+		p.NeedsCredentials = loginMissing(parsed, sec)
 		return nil
 	})
 	return err

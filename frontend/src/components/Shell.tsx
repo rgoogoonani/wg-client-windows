@@ -44,12 +44,14 @@ export const stateColor: Record<string, string> = {
 export function Sidebar() {
   const page = useStore((s) => s.page);
   const status = useStore((s) => s.status);
+  const update = useStore((s) => s.update?.newer);
   return (
     <nav className="glass sidebar" aria-label="main">
       {nav.map(({ page: p, icon: Icon, key }) => (
         <button key={p} className={`nav-item ${page === p ? "active" : ""}`} onClick={() => go(p)} aria-current={page === p ? "page" : undefined}>
           <Icon size={19} strokeWidth={1.9} />
           <span>{t(key)}</span>
+          {p === "settings" && update && <i className="badge" />}
         </button>
       ))}
       <div className="grow" />

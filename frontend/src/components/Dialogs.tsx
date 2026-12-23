@@ -1,8 +1,9 @@
 import { ClipboardPaste, FileUp, KeyRound } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Profile } from "../api/types";
 import { t } from "../i18n";
-import { act, credentialsFor, importFiles, importText, setState, useStore } from "../store";
-import { Modal } from "./ui";
+import { act, getState, importFiles, importText, setState, useStore } from "../store";
+import { Modal, Spinner } from "./ui";
 
 export function ImportDialog({ onClose }: { onClose: () => void }) {
   const [text, setText] = useState("");
@@ -59,17 +60,45 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Asks for an OpenVPN username / password, then connects. */
+/** Asks for what an OpenVPN config needs to sign in, then connects. */
 export function LoginDialog() {
-  useStore((s) => s.status); // re-render with the store
-  const p = credentialsFor.value;
+  const p = useStore((s) => s.login);
+  return p && <Login key={p.id} p={p} />;
+}
+
+function Login({ p }: { p: Profile }) {
+  const [asks, setAsks] = useState<{ login: boolean; key: boolean } | null>(null);
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
-  if (!p) return null;
-  const close = () => {
-    credentialsFor.value = null;
-    setState({});
+  const [keyPass, setKeyPass] = useState("");
+  const close = () => setState({ login: null });
+  useEffect(() => {
+    let live = true;
+    act<{ username?: string; asksLogin?: boolean; asksKeyPassword?: boolean }>("profiles.get", { id: p.id }).then((r) => {
+      if (!live) return;
+      setUser(r?.username ?? "");
+      setAsks({ login: !!r?.asksLogin || !r?.asksKeyPassword, key: !!r?.asksKeyPassword });
+    });
+    return () => {
+      live = false;
+    };
+  }, [p.id]);
+  const ready = !!asks && (!asks.login || (!!user && !!pass)) && (!asks.key || asks.login || !!keyPass);
+  const save = async () => {
+    if (!ready) return;
+    const ok = await act("profiles.setCredentials", { id: p.id, username: user, password: pass, keyPassword: keyPass });
+    if (ok === undefined) return;
+    close();
+    // A running connection takes the new login over by itself.
+    const st = getState().status;
+    if (st.profileId !== p.id || st.state === "disconnected" || st.state === "error") act("tunnel.connect", { id: p.id });
   };
+  const field = (label: string, value: string, set: (v: string) => void, secret: boolean, focus = false) => (
+    <label className="col" style={{ gap: 6 }}>
+      <span className="small muted">{label}</span>
+      <input className="field ltr" type={secret ? "password" : "text"} value={value} onChange={(e) => set(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} autoFocus={focus} />
+    </label>
+  );
   return (
     <Modal
       title={
@@ -84,32 +113,21 @@ export function LoginDialog() {
           <button className="btn ghost" onClick={close}>
             {t("common.cancel")}
           </button>
-          <button
-            className="btn primary"
-            disabled={!user || !pass}
-            onClick={async () => {
-              const ok = await act("profiles.setCredentials", { id: p.id, username: user, password: pass, keyPassword: "" });
-              if (ok !== undefined) {
-                close();
-                act("tunnel.connect", { id: p.id });
-              }
-            }}
-          >
+          <button className="btn primary" disabled={!ready} onClick={save}>
             {t("login.save")}
           </button>
         </>
       }
     >
-      <div className="col">
-        <label className="col" style={{ gap: 6 }}>
-          <span className="small muted">{t("login.username")}</span>
-          <input className="field ltr" value={user} onChange={(e) => setUser(e.target.value)} autoFocus />
-        </label>
-        <label className="col" style={{ gap: 6 }}>
-          <span className="small muted">{t("login.password")}</span>
-          <input className="field ltr" type="password" value={pass} onChange={(e) => setPass(e.target.value)} />
-        </label>
-      </div>
+      {!asks ? (
+        <Spinner />
+      ) : (
+        <div className="col">
+          {asks.login && field(t("login.username"), user, setUser, false, !user)}
+          {asks.login && field(t("login.password"), pass, setPass, true, !!user)}
+          {asks.key && field(t("login.keyPassword"), keyPass, setKeyPass, true, !asks.login)}
+        </div>
+      )}
     </Modal>
   );
 }

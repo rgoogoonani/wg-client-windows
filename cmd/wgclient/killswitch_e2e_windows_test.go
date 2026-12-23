@@ -50,7 +50,7 @@ func TestE2EKillSwitchHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := awgserver.Start(local.String(), awgserver.DefaultObfuscation, "10.99.0.0/24")
+	srv, err := awgserver.Start(local.String(), awgserver.DefaultObfuscation, "0.0.0.0/0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +100,7 @@ func TestE2EKillSwitchHolds(t *testing.T) {
 	}
 	waitState(t, m, tunnel.StateConnected, 60*time.Second)
 	if curl() {
-		// The test server has no way to the internet, so this would be a
-		// leak around the tunnel.
+		// The test server does not reach the internet: this went around it.
 		t.Fatal("traffic leaves around the tunnel")
 	}
 

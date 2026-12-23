@@ -145,9 +145,9 @@ func remoteHandshake(c tunnel.Conn, timeout time.Duration) bool {
 	return false
 }
 
-// startRemote starts a tunnel to WARP. A fresh WARP registration is
-// sometimes not active yet on the server it lands on (no reply to the
-// handshake at all), so one more registration is tried before failing.
+// startRemote starts a tunnel to WARP. A fresh WARP registration often gets
+// no reply to its handshakes at all, with and without our firewall, so more
+// are tried, as long as this program's packets do get out.
 func startRemote(t *testing.T, parsed *config.Parsed, start func(*config.Parsed) (tunnel.Conn, error)) tunnel.Conn {
 	t.Helper()
 	for try := 0; ; try++ {
@@ -155,14 +155,18 @@ func startRemote(t *testing.T, parsed *config.Parsed, start func(*config.Parsed)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if remoteHandshake(c, 20*time.Second) {
+		if remoteHandshake(c, 15*time.Second) {
 			return c
 		}
 		// Tells a server that stays silent from a firewall that blocks us.
 		idx, _, _ := winnet.DefaultInterface(windows.AF_INET)
-		t.Logf("no handshake: %+v; this program's own UDP to 1.1.1.1 past the tunnel: %v", c.Snapshot(), ownUDP(idx))
+		blocked := ownUDP(idx)
+		t.Logf("no handshake: %+v; this program's own UDP to 1.1.1.1 past the tunnel: %v", c.Snapshot(), blocked)
 		c.Close()
-		if try == 1 {
+		if blocked != nil {
+			t.Fatalf("the tunnel's own packets do not get out: %v", blocked)
+		}
+		if try == 3 {
 			t.Fatal("no handshake with the remote server")
 		}
 		t.Log("no handshake; trying a new WARP registration")
@@ -207,7 +211,7 @@ func TestE2ERemoteFullTunnel(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			ft := startRemote(t, parsed, func(p *config.Parsed) (tunnel.Conn, error) {
-				req.Parsed = p
+				req.Parsed, parsed = p, p // the next run starts with one that works
 				return StartFullTunnel(ctx, req)
 			})
 			defer ft.Close()
