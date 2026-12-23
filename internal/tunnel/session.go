@@ -172,29 +172,30 @@ var (
 
 // silence notices that a tunnel still sends but nothing comes back.
 type silence struct {
-	lastRx  time.Time
-	since   time.Time // first unanswered data
-	ticks   int
-	bytes   uint64
-	pushed  time.Time
-	lastTx  time.Time
-	started bool
+	since  time.Time // first unanswered data
+	ticks  int
+	bytes  uint64
+	pushed time.Time
+	// asked is when the tunnel first asked for new keys after the old ones
+	// had expired. An idle tunnel does not ask, it lets them expire.
+	asked time.Time
 }
 
 // note records one tick's traffic.
-func (q *silence) note(now time.Time, d stats.Counter) {
-	if d.Rx > 0 || !q.started {
-		*q = silence{lastRx: now, lastTx: q.lastTx, started: true}
-	}
-	if d.Tx > 0 {
-		q.lastTx = now
-		if d.Rx == 0 {
-			if q.ticks == 0 {
-				q.since = now
-			}
-			q.ticks++
-			q.bytes += d.Tx
+func (q *silence) note(now, handshake time.Time, d stats.Counter) {
+	if d.Rx > 0 {
+		*q = silence{asked: q.asked}
+	} else if d.Tx > 0 {
+		if q.ticks == 0 {
+			q.since = now
 		}
+		q.ticks++
+		q.bytes += d.Tx
+	}
+	if now.Sub(handshake) <= staleHandshake {
+		q.asked = time.Time{}
+	} else if d.Tx > 0 && q.asked.IsZero() {
+		q.asked = now
 	}
 }
 
@@ -204,12 +205,10 @@ func (q *silence) suspect(now time.Time) bool {
 }
 
 // lost reports whether the tunnel is dead: it did not answer after a push
-// either, or its keys have expired without new ones.
-func (q *silence) lost(now, handshake time.Time) bool {
-	if !q.pushed.IsZero() && now.Sub(q.pushed) > quietGrace {
-		return true
-	}
-	return now.Sub(handshake) > staleHandshake && q.lastTx.After(q.lastRx.Add(5*time.Second))
+// either, or it asks for new keys (every 5 s) and does not get them.
+func (q *silence) lost(now time.Time) bool {
+	return !q.pushed.IsZero() && now.Sub(q.pushed) > quietGrace ||
+		!q.asked.IsZero() && now.Sub(q.asked) > quietGrace
 }
 
 // watch follows one connection until ctx is cancelled (nil) or the
@@ -277,7 +276,7 @@ func (s *session) watch(ctx context.Context, conn Conn) error {
 			rxRate = alpha*float64(d.Rx)/dt + (1-alpha)*rxRate
 			txRate = alpha*float64(d.Tx)/dt + (1-alpha)*txRate
 		}
-		quiet.note(now, d)
+		quiet.note(now, snap.LastHandshake, d)
 
 		if now.Sub(onlineCheck) >= onlineEvery {
 			onlineCheck = now
@@ -313,7 +312,7 @@ func (s *session) watch(ctx context.Context, conn Conn) error {
 				quiet.pushed = now
 				refresh(now, "no answer from the server")
 			}
-			if quiet.lost(now, snap.LastHandshake) {
+			if quiet.lost(now) {
 				state = StateReconnecting
 				if now.Sub(lastRefresh) > refreshInterval {
 					refresh(now, "still no answer from the server")

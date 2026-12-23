@@ -253,6 +253,49 @@ func TestDeadServerIsNoticed(t *testing.T) {
 	}
 }
 
+// An idle tunnel lets its keys expire. The first data after that asks for new
+// ones, and only a request without an answer means the server is gone.
+func TestIdleTunnelIsNotLost(t *testing.T) {
+	quick(t)
+	quietGrace = 200 * time.Millisecond
+	m, d, r, id := setup(t)
+	m.Connect(id)
+	waitFor(t, "conn", func() bool { return d.last() != nil })
+	c := d.last()
+	c.set(func(s *Snapshot) { s.LastHandshake = time.Now(); s.Rx, s.Tx = 100, 100 })
+	waitFor(t, "connected", func() bool { return m.Status().State == StateConnected })
+	lost := func() bool { return m.Status().State != StateConnected || c.refreshed.Load() != 0 }
+
+	c.set(func(s *Snapshot) { s.Tx += 32 }) // the keepalive that ends a conversation
+	time.Sleep(50 * time.Millisecond)
+	c.set(func(s *Snapshot) { s.LastHandshake = time.Now().Add(-10 * time.Minute) })
+	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if lost() {
+			t.Fatalf("an idle tunnel counts as lost: %+v", m.Status())
+		}
+	}
+	c.set(func(s *Snapshot) { s.Tx += 148 })
+	time.Sleep(50 * time.Millisecond) // the way to the server and back
+	if lost() {
+		t.Fatalf("lost before the server could answer: %+v", m.Status())
+	}
+	c.set(func(s *Snapshot) { s.Rx += 92; s.LastHandshake = time.Now() })
+	time.Sleep(300 * time.Millisecond)
+	r.mu.Lock()
+	again := slices.Contains(r.notifies, NotifyReconnected)
+	r.mu.Unlock()
+	if lost() || again {
+		t.Fatalf("lost although the server answered: %+v", m.Status())
+	}
+
+	// Something arrives, but never new keys.
+	c.set(func(s *Snapshot) { s.LastHandshake = time.Now().Add(-10 * time.Minute) })
+	waitFor(t, "reconnecting", func() bool {
+		c.set(func(s *Snapshot) { s.Tx += 148; s.Rx += 148 })
+		return m.Status().State == StateReconnecting && c.refreshed.Load() > 0
+	})
+}
+
 // OpenVPN retries by itself; pushing it would start it over each time.
 func TestSelfHealingIsLeftAlone(t *testing.T) {
 	quick(t)
