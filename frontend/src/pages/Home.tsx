@@ -1,46 +1,81 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, Plus, Power, ShieldCheck, Sparkles, Sun, Database, Trophy, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, KeyRound, Plus, Power, ShieldAlert, ShieldCheck, Sparkles, Sun, Database, Trophy, X } from "lucide-react";
 import { useState } from "react";
 import type { AppRule, Game, Profile, Settings } from "../api/types";
-import { AppPicker, baseName, ruleKey, ruleLabel } from "../components/AppPicker";
+import { AppPicker, ruleKey, ruleLabel } from "../components/AppPicker";
 import { LineChart, Legend } from "../components/Chart";
 import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
-import { errorText, lang, local, t } from "../i18n";
+import { errorText, isolate, lang, local, t } from "../i18n";
 import { axisUnit, bytesParts, duration, ms as fmtMs, rate, rateParts, tick } from "../lib/format";
-import { act, connect, disconnect, findBestForGame, getState, saveSettings, smartConnect, useStore } from "../store";
+import { gameOfRule } from "../lib/games";
+import { act, connect, disconnect, findBestForGame, getState, saveSettings, setState, smartConnect, useStore } from "../store";
 
 function ConnectOrb() {
   const status = useStore((s) => s.status);
   const profiles = useStore((s) => s.profiles);
   const smart = useStore((s) => s.smart);
   const st = status.state;
-  const busy = st === "connecting" || st === "reconnecting" || st === "disconnecting" || smart.state === "testing" || smart.state === "connecting";
+  const testing = smart.state === "testing" && (st === "disconnected" || st === "error");
+  const busy = testing || st === "connecting" || st === "reconnecting" || st === "disconnecting";
   const on = st === "connected";
-  const err = st === "error";
+  const err = st === "error" && !testing;
   const cls = on ? "on" : busy ? "busy" : err ? "err" : "";
-  const glow = on ? "rgba(52,211,153,0.45)" : busy ? "rgba(251,191,36,0.35)" : err ? "rgba(248,113,113,0.4)" : "rgba(124,92,255,0.4)";
+  const glow = on ? "rgba(52,211,153,0.45)" : busy ? "rgba(251,191,36,0.35)" : err ? "rgba(248,113,113,0.4)" : "rgba(var(--accent-rgb),0.35)";
   const click = () => {
-    if (st === "connected" || st === "connecting" || st === "reconnecting") disconnect();
+    if (on || busy) disconnect(); // stops a smart connect too
     else if (profiles.length) connect();
   };
-  let sub = on ? t("home.tapDisconnect") : t("home.tapConnect");
+  const action = on ? t("home.tapDisconnect") : busy ? t("home.tapCancel") : t("home.tapConnect");
+  let sub = action;
   if (err) sub = errorText(status.errorCode, status.error);
-  else if (busy && status.profileName) sub = status.profileName;
+  else if (busy && !testing && status.warning) sub = errorText(status.warning, status.error);
+  else if (busy && !testing && status.profileName) sub = isolate(status.profileName);
   return (
     <>
       <div className={`orb-wrap ${cls}`} style={{ ["--orb-glow" as string]: glow }}>
         <div className="orb-glow" />
         <div className="orb-ring" />
-        <button className="orb" onClick={click} disabled={!profiles.length} aria-label={on ? t("home.tapDisconnect") : t("home.tapConnect")}>
+        <button className="orb" onClick={click} disabled={!profiles.length} aria-label={action} title={action}>
           <Power size={58} strokeWidth={2.2} />
         </button>
       </div>
       <div className="orb-state" aria-live="polite">
         <div className="big" style={{ color: on ? "var(--ok)" : undefined }}>
-          {smart.state === "testing" && st === "disconnected" ? t("configs.testing") : t(`state.${st}`)}
+          {testing ? t("configs.testing") : t(`state.${st}`)}
         </div>
         <div className="sub">{sub}</div>
+        {status.blocked && busy && !testing && <div className="sub">{t("home.blockedWaiting")}</div>}
       </div>
+    </>
+  );
+}
+
+/** After a failed connection: what the user can do about it. */
+function FailedActions() {
+  const status = useStore((s) => s.status);
+  const profile = useStore((s) => s.profiles.find((p) => p.id === s.status.profileId));
+  if (status.state !== "error") return null;
+  const login = profile?.protocol === "openvpn" && (status.errorCode === "auth_failed" || status.errorCode === "credentials_required");
+  return (
+    <>
+      {status.blocked && (
+        <div className="notice" role="alert">
+          <ShieldAlert size={20} color="var(--warn)" />
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 700 }}>{t("home.blocked")}</div>
+            <div className="muted small">{t("home.blockedHint")}</div>
+          </div>
+          <button className="btn sm" onClick={disconnect}>
+            {t("home.unblock")}
+          </button>
+        </div>
+      )}
+      {login && (
+        <button className="btn primary" onClick={() => setState({ login: profile })}>
+          <KeyRound size={16} />
+          {t("login.open")}
+        </button>
+      )}
     </>
   );
 }
@@ -103,7 +138,7 @@ function ProfilePicker({ onClose }: { onClose: () => void }) {
               </span>
               <span className="grow">
                 <span className="title ellipsis" style={{ display: "block" }}>
-                  {p.name}
+                  {isolate(p.name)}
                 </span>
                 <span className="meta">
                   <ProtoBadge p={p.protocol} />
@@ -138,7 +173,7 @@ function SelectedProfile() {
         </span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="muted small">{t("home.selected")}</div>
-          <div className="name ellipsis">{p.name}</div>
+          <div className="name ellipsis">{isolate(p.name)}</div>
           <div className="row small muted" style={{ gap: 8, marginTop: 2 }}>
             <ProtoBadge p={p.protocol} />
             {q?.server?.ok && (
@@ -176,10 +211,7 @@ function ModeCard() {
   const gameApps = g.apps ?? [];
   const addApp = (r: AppRule) => {
     const apps = [...gameApps, r];
-    const gameOf = (rule: AppRule) => {
-      const exe = baseName(rule.value).toLowerCase();
-      return games?.games.find((x) => x.processes?.windows?.some((p) => p.toLowerCase() === exe));
-    };
+    const gameOf = (rule: AppRule) => gameOfRule(games?.games ?? [], rule);
     // A program the game list knows also picks that game's servers for the
     // ping test, unless the current test game is still among the picks.
     const known = gameOf(r);
@@ -211,7 +243,7 @@ function ModeCard() {
                 {gameApps.map((r) => (
                   <span key={ruleKey(r)} className="chip game-app">
                     <Gamepad2 size={14} />
-                    <span className="ellipsis">{ruleLabel(r)}</span>
+                    <span className="ellipsis">{isolate(ruleLabel(r))}</span>
                     <button className="icon-btn" title={t("apps.remove")} aria-label={t("apps.remove")} onClick={() => removeApp(r)}>
                       <X size={13} />
                     </button>
@@ -363,11 +395,12 @@ export default function HomePage() {
       <div className="col" style={{ gap: 14 }}>
         <Glass className="hero">
           <ConnectOrb />
+          <FailedActions />
           {connected ? (
             <LiveTiles />
           ) : (
-            <button className="btn" onClick={smartConnect} disabled={smart.state === "testing" || status.state === "connecting"} title={t("home.smartHint")}>
-              {smart.state === "testing" ? <Spinner /> : <Sparkles size={16} color="var(--accent-2)" />}
+            <button className="btn" onClick={smartConnect} disabled={!!smart.state} title={t("home.smartHint")}>
+              {smart.state ? <Spinner /> : <Sparkles size={16} color="var(--accent-2)" />}
               {t("home.smart")}
             </button>
           )}

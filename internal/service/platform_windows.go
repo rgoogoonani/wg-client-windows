@@ -3,6 +3,8 @@
 package service
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 	"syscall"
 
@@ -10,14 +12,34 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
-	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
 	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
 
 // defaultGateway returns the router of the physical network.
 func defaultGateway() (netip.Addr, error) {
 	gw, _, _, err := winnet.DefaultGateway4()
+	if err == nil && gw.IsUnspecified() {
+		err = errors.New("this connection has no router") // PPPoE, mobile
+	}
 	return gw, err
+}
+
+// networkAvailable reports whether the computer has a network: a default
+// route other than a VPN's.
+func networkAvailable() bool {
+	if _, _, _, err := winnet.DefaultGateway4(); err == nil {
+		return true
+	}
+	index, _, err := winnet.DefaultInterface(windows.AF_INET6)
+	return err == nil && index != 0
+}
+
+func physicalNetwork() string {
+	gw, local, index, err := winnet.DefaultGateway4()
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprint(gw, local, index)
 }
 
 // bypassProber measures over the physical network even while a full tunnel
@@ -33,7 +55,7 @@ func bypassProber() gameping.Prober {
 		Control: func(network, address string, c syscall.RawConn) error {
 			var serr error
 			err := c.Control(func(fd uintptr) {
-				serr = awg.SetUnicastInterface(windows.Handle(fd), winipcfg.AddressFamily(windows.AF_INET), index)
+				serr = winnet.SetUnicastInterface(windows.Handle(fd), winipcfg.AddressFamily(windows.AF_INET), index)
 			})
 			if err != nil {
 				return err

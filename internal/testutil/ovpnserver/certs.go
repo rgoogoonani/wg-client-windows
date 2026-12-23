@@ -99,6 +99,8 @@ type ServerOptions struct {
 	AuthScript string
 	// Push lists options pushed to clients (e.g. "redirect-gateway def1").
 	Push []string
+	// Extra are more config lines.
+	Extra []string
 }
 
 // ServerConfig returns the server's config text.
@@ -113,6 +115,9 @@ func (p *PKI) ServerConfig(o ServerOptions) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "port %d\nproto %s\ndev tun\ntopology subnet\nserver %s\n", o.Port, proto, o.Subnet)
 	b.WriteString("dh none\nkeepalive 2 10\nverb 3\npersist-key\npersist-tun\n")
+	for _, l := range o.Extra {
+		b.WriteString(l + "\n")
+	}
 	for _, p := range o.Push {
 		fmt.Fprintf(&b, "push %q\n", p)
 	}

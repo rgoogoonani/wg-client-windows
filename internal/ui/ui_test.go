@@ -7,8 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -35,6 +38,8 @@ func (f *fakeService) CallRaw(ctx context.Context, method string, params json.Ra
 		return json.RawMessage(`{"name":"WG Client"}`), nil
 	case "echo":
 		return params, nil
+	case "settings.get":
+		return json.RawMessage(`{"checkUpdates":true}`), nil
 	}
 	return nil, &ipc.Error{Code: "not_found", Message: "no such method"}
 }
@@ -205,11 +210,79 @@ func TestCompareVersions(t *testing.T) {
 	}{
 		{"1.2.10", "1.2.9", 1}, {"1.0.0", "1.0.0", 0}, {"v1.0", "1.0.0", 0},
 		{"1.0.0-beta", "1.0.0", -1}, {"1.0.0", "1.0.0-rc1", 1}, {"0.9", "1.0", -1},
-		{"1.0.0-beta.2", "1.0.0-beta.1", 1},
+		{"1.0.0-beta.2", "1.0.0-beta.1", 1}, {"1.0.0-beta.10", "1.0.0-beta.2", 1}, {"1.0.0-beta", "1.0.0-beta.1", -1},
+		{"1.0.0-rc.1", "1.0.0-beta.9", 1},
 	}
 	for _, c := range cases {
 		if got := compareVersions(c.a, c.b); got != c.want {
 			t.Errorf("compare(%s, %s) = %d", c.a, c.b, got)
+		}
+	}
+}
+
+func TestWatchUpdates(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asked.Add(1) == 1 {
+			http.Error(w, "busy", http.StatusForbidden)
+			return
+		}
+		io.WriteString(w, `[{"tag_name":"windows-v9.9.9","html_url":"u"}]`)
+	}))
+	defer srv.Close()
+	old, d, r, i := ReleasesURL, updateDelay, updateRetry, updateInterval
+	ReleasesURL, updateDelay, updateRetry, updateInterval = srv.URL, time.Millisecond, time.Millisecond, 5*time.Millisecond
+	defer func() { ReleasesURL, updateDelay, updateRetry, updateInterval = old, d, r, i }()
+
+	b := NewBridge(&fakeService{events: make(chan json.RawMessage)})
+	u := RegisterCommon(b, nil)
+	if e := decode(t, b.Call("ui.update", "")); string(e.Result) != "null" {
+		t.Fatalf("before the first check: %s", e.Result)
+	}
+	sub, unsub := b.Subscribe()
+	defer unsub()
+	<-sub // the service state
+	ctx, cancel := context.WithCancel(context.Background())
+	var found atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		u.Watch(ctx, func(info UpdateInfo) { found.Add(1) })
+	}()
+	for asked.Load() < 5 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if found.Load() != 1 {
+		t.Fatalf("told %d times", found.Load())
+	}
+	if msg := string(<-sub); !strings.Contains(msg, `"type":"update"`) || !strings.Contains(msg, "9.9.9") {
+		t.Fatalf("event %s", msg)
+	}
+	if e := decode(t, b.Call("ui.update", "")); !strings.Contains(string(e.Result), `"newer":true`) {
+		t.Fatalf("known update: %s", e.Result)
+	}
+}
+
+// Until the first final release there are only test versions.
+func TestCheckUpdateOnlyTests(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[
+			{"tag_name":"windows-v1.0.0-beta.2","prerelease":true},
+			{"tag_name":"windows-v1.0.0-beta.10","prerelease":true,"html_url":"new"},
+			{"tag_name":"windows-v1.0.0-beta.11","prerelease":true,"draft":true}
+		]`)
+	}))
+	defer srv.Close()
+	old, oldV := ReleasesURL, app.Version
+	defer func() { ReleasesURL, app.Version = old, oldV }()
+	ReleasesURL = srv.URL
+	for version, newer := range map[string]bool{"1.0.0-beta.3": true, "1.0.0-beta.10": false, "0.9.0": true, "1.0.0": false} {
+		app.Version = version
+		info, err := CheckUpdate(context.Background(), srv.Client())
+		if err != nil || info.Latest != "1.0.0-beta.10" || info.URL != "new" || info.Newer != newer {
+			t.Errorf("%s: %+v %v", version, info, err)
 		}
 	}
 }
@@ -238,5 +311,31 @@ func TestCheckUpdate(t *testing.T) {
 	info, _ = CheckUpdate(context.Background(), srv.Client())
 	if info.Newer {
 		t.Fatalf("%+v", info)
+	}
+	// Whoever runs a test version gets the next one.
+	app.Version = "1.2.0-beta.2"
+	info, _ = CheckUpdate(context.Background(), srv.Client())
+	if !info.Newer || info.Latest != "1.3.0-beta" {
+		t.Fatalf("%+v", info)
+	}
+}
+
+func TestWithExtension(t *testing.T) {
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	if err := os.WriteFile(at("old.zip"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][3]string{
+		{"a.zip", ".zip", "a.zip"},
+		{"a.ZIP", ".zip", "a.ZIP"},
+		{"backup-2026.12.23", ".zip", "backup-2026.12.23.zip"},
+		{"old.zip", ".zip", "old.zip"}, // the dialog asked
+		{"old", ".zip", "old (2).zip"},
+		{"plain", "", "plain"},
+	} {
+		if got := WithExtension(at(c[0]), c[1]); got != at(c[2]) {
+			t.Errorf("%s: %s, want %s", c[0], got, c[2])
+		}
 	}
 }

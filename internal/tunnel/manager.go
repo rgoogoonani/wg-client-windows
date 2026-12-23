@@ -17,12 +17,18 @@ import (
 var (
 	tickInterval       = time.Second
 	noHandshakeWarning = 15 * time.Second
-	staleHandshake     = 195 * time.Second // REJECT_AFTER_TIME + slack
 	refreshInterval    = 30 * time.Second
 	initialAttempts    = 4
 	backoffSteps       = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 30 * time.Second}
 	flushInterval      = time.Minute
 	quotaInterval      = 30 * time.Second
+	// wakeGap is a jump of the clock that means the computer slept.
+	wakeGap = 20 * time.Second
+	// onlineEvery is how often the physical network is looked at.
+	onlineEvery = 3 * time.Second
+	// autoPatience is how long the connection made at startup keeps
+	// trying: the network may take a while to be ready.
+	autoPatience = 10 * time.Minute
 )
 
 // Notification kinds sent through OnNotify.
@@ -34,6 +40,10 @@ const (
 	NotifyQuota100     = "quota100"
 )
 
+// ErrSuperseded is returned by ConnectIf when the user (or somebody else)
+// connected or disconnected in the meantime.
+var ErrSuperseded = errors.New("another connection was requested meanwhile")
+
 // Manager owns the single active VPN connection.
 type Manager struct {
 	Store    *store.Store
@@ -41,26 +51,39 @@ type Manager struct {
 	Stats    *stats.Recorder
 	Driver   Driver
 	Logf     func(format string, args ...any)
-	// OnStatus is called (from a single goroutine at a time) on every
-	// status change and once per tick while connected.
+	// OnStatus is called on every status change and once per tick while
+	// connected, one call at a time and in order. It must not call back.
 	OnStatus func(Status)
 	// OnNotify reports events worth a desktop notification.
 	OnNotify func(kind string, data map[string]any)
 	// OnFailed is called (in its own goroutine) when a session gives up:
 	// the profile could not connect or the connection died for good.
-	OnFailed func(profileID string, err error)
+	// session can be passed to ConnectIf.
+	OnFailed func(session int, profileID string, err error)
 	// IPInfo looks up the public IP and country through the tunnel.
 	IPInfo func(ctx context.Context, c Conn) (ip, country string, latency time.Duration, err error)
+	// Guard closes the internet (on) for the time a kill switch must hold
+	// and no tunnel does it, and opens it again (nil: not supported).
+	Guard func(on bool, s store.Settings) error
+	// Online reports whether the computer has a network at all (nil:
+	// assume it has).
+	Online func() bool
+
+	// op is held while the connection is being replaced or ended.
+	op sync.Mutex
+	// pub keeps status reports in order; it is taken before mu.
+	pub sync.Mutex
 
 	mu      sync.Mutex
 	status  Status
 	cancel  context.CancelFunc
 	done    chan struct{}
 	conn    Conn
+	active  *session // nil when it ended
 	session int
+	guarded bool
 	quota   map[string]string // profileID -> last quota notification ("80"/"100") + period
 
-	flushOnce sync.Once
 	stopFlush chan struct{}
 }
 
@@ -101,19 +124,32 @@ func (m *Manager) Status() Status {
 	return m.status
 }
 
-func (m *Manager) setStatus(sess int, fn func(*Status)) {
+// update changes the status and reports it, unless fn returns false.
+func (m *Manager) update(fn func(*Status) bool) {
+	m.pub.Lock()
+	defer m.pub.Unlock()
 	m.mu.Lock()
-	if sess != m.session {
+	if !fn(&m.status) {
 		m.mu.Unlock()
 		return
 	}
-	fn(&m.status)
+	m.status.Blocked = m.guarded && m.status.State != StateConnected
 	st := m.status
-	cb := m.OnStatus
 	m.mu.Unlock()
-	if cb != nil {
-		cb(st)
+	if m.OnStatus != nil {
+		m.OnStatus(st)
 	}
+}
+
+// setStatus is update for a session that may have ended.
+func (m *Manager) setStatus(sess int, fn func(*Status)) {
+	m.update(func(s *Status) bool {
+		if sess != m.session {
+			return false
+		}
+		fn(s)
+		return true
+	})
 }
 
 func (m *Manager) failed(sess int, profileID string, err error) {
@@ -121,7 +157,7 @@ func (m *Manager) failed(sess int, profileID string, err error) {
 	current := sess == m.session
 	m.mu.Unlock()
 	if current && m.OnFailed != nil {
-		go m.OnFailed(profileID, err)
+		go m.OnFailed(sess, profileID, err)
 	}
 }
 
@@ -130,6 +166,8 @@ func (m *Manager) notify(kind string, data map[string]any) {
 		m.OnNotify(kind, data)
 	}
 }
+
+func (m *Manager) online() bool { return m.Online == nil || m.Online() }
 
 // ActiveProfileID returns the profile being connected or connected, or "".
 func (m *Manager) ActiveProfileID() string {
@@ -141,9 +179,43 @@ func (m *Manager) ActiveProfileID() string {
 	return m.status.ProfileID
 }
 
+// Session identifies the current connection or the lack of one: it changes
+// with every Connect and Disconnect.
+func (m *Manager) Session() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.session
+}
+
 // Connect switches to the given profile. It returns once the connection
 // attempt has started; progress is reported through OnStatus.
 func (m *Manager) Connect(profileID string) error {
+	m.op.Lock()
+	defer m.op.Unlock()
+	return m.connect(profileID, 0)
+}
+
+// ConnectIf is Connect for a choice made some time ago, when the session
+// was the given one: if anything changed since, it does nothing and
+// returns ErrSuperseded.
+func (m *Manager) ConnectIf(session int, profileID string) error {
+	m.op.Lock()
+	defer m.op.Unlock()
+	if m.Session() != session {
+		return ErrSuperseded
+	}
+	return m.connect(profileID, 0)
+}
+
+// AutoConnect is Connect at startup: it does not give up while the network
+// is still coming up.
+func (m *Manager) AutoConnect(profileID string) error {
+	m.op.Lock()
+	defer m.op.Unlock()
+	return m.connect(profileID, autoPatience)
+}
+
+func (m *Manager) connect(profileID string, patience time.Duration) error {
 	prof, err := m.Store.Get(profileID)
 	if err != nil {
 		return err
@@ -163,43 +235,46 @@ func (m *Manager) Connect(profileID string) error {
 	settings := m.Settings.Get()
 
 	m.stopCurrent()
+	if !wantsGuard(settings) {
+		m.setGuard(false, settings)
+	}
 
-	m.mu.Lock()
-	m.session++
-	sess := m.session
 	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel = cancel
+	s := &session{
+		m:        m,
+		patience: patience,
+		req: &Request{
+			ProfileID: prof.ID,
+			Name:      prof.Name,
+			Parsed:    parsed,
+			Secret:    sec,
+			Settings:  settings,
+			Logf:      m.Logf,
+		},
+	}
 	done := make(chan struct{})
-	m.done = done
-	m.status = Status{
-		State:       StateConnecting,
-		ProfileID:   prof.ID,
-		ProfileName: prof.Name,
-		Protocol:    string(prof.Protocol),
-		Split:       settings.Split.Mode != store.SplitOff,
-		KillSwitch:  settings.KillSwitch,
-	}
-	st := m.status
-	cb := m.OnStatus
-	m.mu.Unlock()
-	if cb != nil {
-		cb(st)
-	}
+	m.update(func(st *Status) bool {
+		m.session++
+		s.id = m.session
+		m.active = s
+		m.cancel, m.done = cancel, done
+		*st = Status{
+			State:       StateConnecting,
+			ProfileID:   prof.ID,
+			ProfileName: prof.Name,
+			Protocol:    string(prof.Protocol),
+			Split:       settings.Split.Mode != store.SplitOff,
+			KillSwitch:  settings.KillSwitch,
+		}
+		return true
+	})
 
 	_, _ = m.Store.Update(prof.ID, func(p *store.Profile) error { p.LastUsedAt = time.Now().UTC(); return nil })
 	_, _ = m.Settings.Update(func(s *store.Settings) { s.LastProfileID = prof.ID })
 
-	req := &Request{
-		ProfileID: prof.ID,
-		Name:      prof.Name,
-		Parsed:    parsed,
-		Secret:    sec,
-		Settings:  settings,
-		Logf:      m.Logf,
-	}
 	go func() {
 		defer close(done)
-		m.run(ctx, sess, req)
+		s.run(ctx)
 	}()
 	return nil
 }
@@ -209,39 +284,38 @@ func (m *Manager) stopCurrent() {
 	m.mu.Lock()
 	cancel, done := m.cancel, m.done
 	m.cancel, m.done = nil, nil
-	if cancel != nil && m.status.State != StateDisconnected && m.status.State != StateError {
-		m.status.State = StateDisconnecting
-		st := m.status
-		cb := m.OnStatus
-		m.mu.Unlock()
-		if cb != nil {
-			cb(st)
-		}
-	} else {
-		m.mu.Unlock()
+	m.mu.Unlock()
+	if cancel == nil {
+		return
 	}
-	if cancel != nil {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(20 * time.Second):
-			m.logf("timed out waiting for the tunnel to stop")
+	m.update(func(s *Status) bool {
+		if s.State == StateDisconnected || s.State == StateError {
+			return false
 		}
+		s.State = StateDisconnecting
+		return true
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		m.logf("timed out waiting for the tunnel to stop")
 	}
 }
 
-// Disconnect stops the active connection.
+// Disconnect stops the active connection and opens the internet if the
+// kill switch had closed it.
 func (m *Manager) Disconnect() {
+	m.op.Lock()
+	defer m.op.Unlock()
 	m.stopCurrent()
-	m.mu.Lock()
-	m.session++
-	m.status = Status{State: StateDisconnected}
-	st := m.status
-	cb := m.OnStatus
-	m.mu.Unlock()
-	if cb != nil {
-		cb(st)
-	}
+	m.setGuard(false, store.Settings{})
+	m.update(func(s *Status) bool {
+		m.session++
+		m.active = nil
+		*s = Status{State: StateDisconnected}
+		return true
+	})
 	_ = m.Stats.Flush()
 }
 
@@ -257,6 +331,59 @@ func (m *Manager) Close() {
 	_ = m.Stats.Flush()
 }
 
+// wantsGuard reports whether the settings ask for a kill switch. When only
+// chosen programs use the VPN, the others are free to use the internet.
+func wantsGuard(s store.Settings) bool {
+	return s.KillSwitch && s.Split.Mode != store.SplitInclude
+}
+
+// setGuard turns the guard between tunnels on or off.
+func (m *Manager) setGuard(on bool, s store.Settings) {
+	if m.Guard == nil {
+		return
+	}
+	m.update(func(st *Status) bool {
+		if !on && !m.guarded {
+			return false
+		}
+		if err := m.Guard(on, s); err != nil {
+			m.logf("kill switch: %v", err)
+			return false
+		}
+		if on == m.guarded {
+			return false
+		}
+		m.guarded = on
+		return true
+	})
+}
+
+// SettingsChanged applies what can be changed without connecting again: the
+// kill switch between tunnels and the split tunnel's rules. For anything
+// else the caller connects again.
+func (m *Manager) SettingsChanged(s store.Settings) {
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.mu.Lock()
+	guard := m.guarded && wantsGuard(s)
+	var req *Request
+	if m.active != nil {
+		// The next attempt of this session uses the new settings, too.
+		r := *m.active.req
+		r.Settings = s
+		req, m.active.req = &r, &r
+	}
+	conn, state := m.conn, m.status.State
+	m.mu.Unlock()
+	if conn != nil && req != nil {
+		if r, ok := conn.(interface{ SetRules(*Request) }); ok {
+			r.SetRules(req)
+		}
+		guard = guard || state == StateConnected && wantsGuard(s) && conn.Snapshot().Full
+	}
+	m.setGuard(guard, s)
+}
+
 func sleepCtx(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -265,235 +392,6 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 		return false
 	case <-t.C:
 		return true
-	}
-}
-
-// run drives one session until ctx is cancelled or it fails for good.
-func (m *Manager) run(ctx context.Context, sess int, req *Request) {
-	attempt := 0
-	everConnected := false
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		conn, err := m.Driver.Connect(ctx, req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			attempt++
-			m.logf("connecting %q failed (attempt %d): %v", req.Name, attempt, err)
-			retry := !IsFatal(err) && req.Settings.AutoReconnect && (everConnected || attempt < initialAttempts)
-			if !retry {
-				m.setStatus(sess, func(s *Status) {
-					s.State = StateError
-					s.Error = err.Error()
-					s.ErrorCode = ErrorCode(err)
-					s.RxRate, s.TxRate = 0, 0
-				})
-				if everConnected {
-					m.notify(NotifyDisconnected, map[string]any{"profile": req.Name, "error": err.Error()})
-				}
-				m.failed(sess, req.ProfileID, err)
-				return
-			}
-			m.setStatus(sess, func(s *Status) {
-				if everConnected {
-					s.State = StateReconnecting
-				} else {
-					s.State = StateConnecting
-				}
-				s.Warning = ErrorCode(err)
-				s.Error = err.Error()
-			})
-			step := backoffSteps[min(attempt-1, len(backoffSteps)-1)]
-			if !sleepCtx(ctx, step) {
-				return
-			}
-			continue
-		}
-
-		m.mu.Lock()
-		if sess == m.session {
-			m.conn = conn
-		}
-		m.mu.Unlock()
-
-		result := m.monitor(ctx, sess, req, conn, &everConnected)
-		_ = conn.Close()
-		m.mu.Lock()
-		if m.conn == conn {
-			m.conn = nil
-		}
-		m.mu.Unlock()
-		if result == nil || ctx.Err() != nil {
-			return
-		}
-		// The connection died on its own.
-		m.logf("connection %q dropped: %v", req.Name, result)
-		if !req.Settings.AutoReconnect || IsFatal(result) {
-			m.setStatus(sess, func(s *Status) {
-				s.State = StateError
-				s.Error = result.Error()
-				s.ErrorCode = ErrorCode(result)
-				s.RxRate, s.TxRate = 0, 0
-			})
-			m.notify(NotifyDisconnected, map[string]any{"profile": req.Name, "error": result.Error()})
-			m.failed(sess, req.ProfileID, result)
-			return
-		}
-		m.setStatus(sess, func(s *Status) {
-			s.State = StateReconnecting
-			s.RxRate, s.TxRate = 0, 0
-		})
-		attempt = 1
-		if !sleepCtx(ctx, backoffSteps[0]) {
-			return
-		}
-	}
-}
-
-// monitor polls the connection once per tick. It returns nil when ctx is
-// cancelled and an error when the connection failed.
-func (m *Manager) monitor(ctx context.Context, sess int, req *Request, conn Conn, everConnected *bool) error {
-	started := time.Now()
-	ticker := time.NewTicker(tickInterval)
-	defer ticker.Stop()
-
-	var last Snapshot
-	lastApps := map[string]stats.Counter{}
-	lastTick := time.Now()
-	lastRefresh := time.Time{}
-	lastTxAt := time.Time{}
-	lastRxAt := time.Now()
-	connectedNow := false
-	var rxRate, txRate float64
-	quotaCheck := time.Time{}
-	sessionRx, sessionTx := uint64(0), uint64(0)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-conn.Done():
-			err := conn.Err()
-			if err == nil {
-				err = errors.New("the tunnel stopped unexpectedly")
-			}
-			return err
-		case now := <-ticker.C:
-			snap := conn.Snapshot()
-			dt := now.Sub(lastTick).Seconds()
-			lastTick = now
-			var d stats.Counter
-			if snap.Rx >= last.Rx {
-				d.Rx = snap.Rx - last.Rx
-			} else {
-				d.Rx = snap.Rx // counter reset (driver restarted internally)
-			}
-			if snap.Tx >= last.Tx {
-				d.Tx = snap.Tx - last.Tx
-			} else {
-				d.Tx = snap.Tx
-			}
-			last = snap
-			sessionRx += d.Rx
-			sessionTx += d.Tx
-			m.Stats.Add(req.ProfileID, d)
-			for app, c := range snap.Apps {
-				p := lastApps[app]
-				var ad stats.Counter
-				if c.Rx >= p.Rx {
-					ad.Rx = c.Rx - p.Rx
-				}
-				if c.Tx >= p.Tx {
-					ad.Tx = c.Tx - p.Tx
-				}
-				m.Stats.AddApp(req.ProfileID, app, ad)
-				lastApps[app] = c
-			}
-			if dt > 0 {
-				const alpha = 0.6
-				rxRate = alpha*float64(d.Rx)/dt + (1-alpha)*rxRate
-				txRate = alpha*float64(d.Tx)/dt + (1-alpha)*txRate
-			}
-			if d.Tx > 0 {
-				lastTxAt = now
-			}
-			if d.Rx > 0 {
-				lastRxAt = now
-			}
-
-			// Derive the state.
-			state := StateConnecting
-			warning := ""
-			switch {
-			case snap.Up:
-				state = StateConnected
-			case snap.Reconnecting:
-				state = StateReconnecting
-			case !snap.LastHandshake.IsZero():
-				age := now.Sub(snap.LastHandshake)
-				stuck := age > staleHandshake && !lastTxAt.IsZero() && lastTxAt.After(lastRxAt.Add(5*time.Second))
-				if stuck {
-					state = StateReconnecting
-				} else {
-					state = StateConnected
-				}
-			default:
-				if *everConnected || connectedNow {
-					state = StateReconnecting
-				}
-				if now.Sub(started) > noHandshakeWarning {
-					warning = CodeNoHandshake
-				}
-			}
-			if state == StateReconnecting && now.Sub(lastRefresh) > refreshInterval && !snap.LastHandshake.IsZero() {
-				lastRefresh = now
-				if err := conn.Refresh(); err != nil {
-					m.logf("refreshing tunnel failed: %v", err)
-				}
-			}
-			if state == StateConnecting && warning == CodeNoHandshake && now.Sub(lastRefresh) > refreshInterval {
-				lastRefresh = now
-				_ = conn.Refresh()
-			}
-
-			becameConnected := state == StateConnected && !connectedNow
-			if state == StateConnected {
-				connectedNow = true
-			} else if state == StateReconnecting {
-				connectedNow = false
-			}
-			m.setStatus(sess, func(s *Status) {
-				if becameConnected {
-					if s.Since.IsZero() {
-						s.Since = now
-					}
-					s.Error, s.ErrorCode = "", ""
-				}
-				s.State = state
-				s.Warning = warning
-				s.Rx, s.Tx = sessionRx, sessionTx
-				s.RxRate, s.TxRate = rxRate, txRate
-				s.LastHandshake = snap.LastHandshake
-				s.LocalIP = snap.LocalIP
-				s.Detail = snap.Detail
-			})
-			if becameConnected {
-				if *everConnected {
-					m.notify(NotifyReconnected, map[string]any{"profile": req.Name})
-				} else {
-					m.notify(NotifyConnected, map[string]any{"profile": req.Name})
-				}
-				*everConnected = true
-				go m.lookupIP(ctx, sess, conn)
-			}
-			if now.Sub(quotaCheck) > quotaInterval {
-				quotaCheck = now
-				m.checkQuota(req.ProfileID)
-			}
-		}
 	}
 }
 

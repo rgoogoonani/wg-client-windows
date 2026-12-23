@@ -40,7 +40,9 @@ func newHarnessWith(t *testing.T, dir string, opts Options) *harness {
 	t.Helper()
 	opts.DataDir = dir
 	opts.Protector = store.NopProtector{}
-	opts.Driver = &awg.NetDriver{}
+	if opts.Driver == nil {
+		opts.Driver = &awg.NetDriver{}
+	}
 	opts.IPInfo = func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error) {
 		return "203.0.113.7", "DE", 42 * time.Millisecond, nil
 	}
@@ -251,12 +253,12 @@ func TestImportExportAndSettingsOverIPC(t *testing.T) {
 	}
 
 	// Export everything and import it into a fresh service.
-	var exp map[string]string
+	var exp Export
 	h.call(t, "profiles.export", map[string]any{"ids": []string{}}, &exp)
-	if !strings.HasSuffix(exp["name"], ".zip") || exp["data"] == "" {
+	if !strings.HasSuffix(exp.Name, ".zip") || exp.Count != 2 {
 		t.Fatalf("export = %v", exp)
 	}
-	data, _ := base64.StdEncoding.DecodeString(exp["data"])
+	data, _ := base64.StdEncoding.DecodeString(exp.Data)
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
@@ -269,9 +271,15 @@ func TestImportExportAndSettingsOverIPC(t *testing.T) {
 		t.Fatalf("export files = %v", files)
 	}
 	h2 := newHarness(t)
-	h2.call(t, "profiles.import", ImportParams{Files: []ImportFile{{Path: exp["name"], Data: exp["data"]}}}, &res)
+	h2.call(t, "profiles.import", ImportParams{Files: []ImportFile{{Path: exp.Name, Data: exp.Data}}}, &res)
 	if len(res.Imported) != 2 {
 		t.Fatalf("restore imported %d (%+v)", len(res.Imported), res.Skipped)
+	}
+
+	// A single profile is saved as its own config file.
+	h.call(t, "profiles.export", map[string]any{"ids": []string{awgID}}, &exp)
+	if data, _ = base64.StdEncoding.DecodeString(exp.Data); exp.Name != "Germany fast.conf" || !strings.HasPrefix(string(data), "[Interface]") {
+		t.Fatalf("export = %s %q", exp.Name, data)
 	}
 
 	// Delete.
@@ -409,6 +417,23 @@ func TestSubscriptions(t *testing.T) {
 		t.Fatalf("after removal: %+v", list)
 	}
 
+	// The provider renews the keys: usage, star and name stay with the profile.
+	secondID := list[0].ID
+	h.call(t, "profiles.update", map[string]any{"id": secondID, "name": "mine", "favorite": true}, nil)
+	mu.Lock()
+	body = "# b\n" + strings.Replace(second, "DNS = 1.1.1.1", "DNS = 9.9.9.9", 1)
+	mu.Unlock()
+	h.call(t, "subscriptions.refresh", map[string]string{"id": out.Subscription.ID}, &out)
+	h.call(t, "profiles.list", nil, &list)
+	if len(list) != 1 || list[0].ID != secondID || list[0].Name != "mine" || !list[0].Favorite || out.Added != 0 {
+		t.Fatalf("after new keys: added %d, %+v", out.Added, list)
+	}
+	var got struct{ Text string }
+	h.call(t, "profiles.get", map[string]string{"id": secondID}, &got)
+	if !strings.Contains(got.Text, "9.9.9.9") {
+		t.Fatalf("the config was not renewed: %s", got.Text)
+	}
+
 	// Bad links are rejected with a code.
 	err := h.client.Call(context.Background(), "subscriptions.add", map[string]string{"url": "ftp://x"}, nil)
 	var ie *ipc.Error
@@ -432,7 +457,7 @@ func TestParseSubscriptionBody(t *testing.T) {
 	cases := map[string]int{
 		plainWG: 1,
 		base64.StdEncoding.EncodeToString([]byte(plainWG)):                       1,
-		base64.RawURLEncoding.EncodeToString([]byte(plainWG + "\n\n" + plainWG)): 0, // two [Interface] blocks glued together are not one config
+		base64.RawURLEncoding.EncodeToString([]byte(plainWG + "\n\n" + plainWG)): 2, // one below the other
 		"": 0,
 	}
 	for in, want := range cases {

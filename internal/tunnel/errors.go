@@ -17,6 +17,7 @@ const (
 	CodeConfigInvalid       = "config_invalid"
 	CodeAdapterInUse        = "adapter_in_use"
 	CodeTLSFailed           = "tls_failed"
+	CodeNoNetwork           = "no_network" // the computer is offline
 	CodeUnknown             = "unknown"
 )
 

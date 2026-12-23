@@ -16,6 +16,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
 )
 
 // Counter is a pair of byte counts.
@@ -61,6 +63,10 @@ type Recorder struct {
 	loc *time.Location
 	now func() time.Time
 
+	// disk is held while files are written or deleted; it is taken
+	// before mu.
+	disk sync.Mutex
+
 	mu       sync.Mutex
 	profiles map[string]*profileData
 }
@@ -91,7 +97,10 @@ func NewRecorder(dir string) (*Recorder, error) {
 			continue
 		}
 		pd := newProfileData()
-		if json.Unmarshal(b, pd) == nil {
+		if json.Unmarshal(b, pd) != nil {
+			// Keep what is left of it: new numbers would overwrite it.
+			_ = os.Rename(filepath.Join(dir, name), filepath.Join(dir, name+".corrupt"))
+		} else {
 			if pd.Minutes == nil {
 				pd.Minutes = map[int64]*Counter{}
 			}
@@ -207,6 +216,8 @@ func (r *Recorder) pruneLocked(pd *profileData) {
 
 // Flush writes changed profiles to disk.
 func (r *Recorder) Flush() error {
+	r.disk.Lock()
+	defer r.disk.Unlock()
 	r.mu.Lock()
 	type job struct {
 		id string
@@ -228,19 +239,20 @@ func (r *Recorder) Flush() error {
 	r.mu.Unlock()
 	var firstErr error
 	for _, j := range jobs {
-		if err := writeAtomic(filepath.Join(r.dir, j.id+".json"), j.b); err != nil && firstErr == nil {
+		err := store.WriteFileAtomic(filepath.Join(r.dir, j.id+".json"), j.b, 0o600)
+		if err == nil {
+			continue
+		}
+		r.mu.Lock()
+		if pd := r.profiles[j.id]; pd != nil {
+			pd.dirty = true // try again next time
+		}
+		r.mu.Unlock()
+		if firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
-}
-
-func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // Delete forgets all usage of a profile.
@@ -248,6 +260,8 @@ func (r *Recorder) Delete(profileID string) error {
 	if !validID.MatchString(profileID) {
 		return errors.New("invalid id")
 	}
+	r.disk.Lock()
+	defer r.disk.Unlock()
 	r.mu.Lock()
 	delete(r.profiles, profileID)
 	r.mu.Unlock()

@@ -4,7 +4,7 @@ import type { AppInfo, AppRule, Settings, SplitMode } from "../api/types";
 import { call } from "../api/transport";
 import { AppIcon, AppPicker, baseName, ruleKey as key, ruleLabel } from "../components/AppPicker";
 import { Empty, Glass, Segmented, Setting, Toggle } from "../components/ui";
-import { t, type MessageKey } from "../i18n";
+import { isolate, type MessageKey, t } from "../i18n";
 import { act, getState, loadSettings, saveSettings, setState, toast, useStore } from "../store";
 
 const presets: { id: string; icon: ReactNode }[] = [
@@ -146,7 +146,7 @@ export default function AppsPage() {
                       <AppIcon icon={icons[r.value.toLowerCase()]} />
                     )}
                     <div className="grow">
-                      <div className="title ellipsis">{ruleLabel(r)}</div>
+                      <div className="title ellipsis">{isolate(ruleLabel(r))}</div>
                       <div className="meta">
                         <span className="ltr ellipsis" style={{ maxWidth: 380 }}>
                           {r.value}

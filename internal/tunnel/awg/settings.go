@@ -2,7 +2,6 @@ package awg
 
 import (
 	"net/netip"
-	"strings"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
@@ -20,14 +19,23 @@ type Effective struct {
 	FullV4    bool
 	FullV6    bool
 	HasV6Addr bool
+	// Reach lists what the tunnel carries when it does not carry all IPv4.
+	Reach []netip.Prefix
 }
 
-// ParseDNSList parses user supplied DNS servers, skipping invalid entries.
-func ParseDNSList(list []string) []netip.Addr {
-	var out []netip.Addr
-	for _, s := range list {
-		if a, err := netip.ParseAddr(strings.TrimSpace(s)); err == nil {
-			out = append(out, a.Unmap())
+// ReachableDNS returns the DNS servers the tunnel can carry.
+func (e Effective) ReachableDNS() []netip.AddrPort {
+	out := []netip.AddrPort{}
+	for _, a := range e.DNS {
+		if !a.Is4() {
+			continue
+		}
+		ok := e.FullV4
+		for _, p := range e.Reach {
+			ok = ok || p.Contains(a)
+		}
+		if ok {
+			out = append(out, netip.AddrPortFrom(a, 53))
 		}
 	}
 	return out
@@ -42,10 +50,17 @@ func Derive(cfg *config.WGConfig, s store.Settings) Effective {
 			e.HasV6Addr = true
 		}
 	}
-	if s.UseCustomDNS {
-		if custom := ParseDNSList(s.CustomDNS); len(custom) > 0 {
-			e.DNS = custom
+	if !e.FullV4 {
+		for _, p := range cfg.Peers {
+			for _, a := range p.AllowedIPs {
+				if a.Addr().Is4() {
+					e.Reach = append(e.Reach, a.Masked())
+				}
+			}
 		}
+	}
+	if custom := s.DNSServers(); len(custom) > 0 {
+		e.DNS = custom
 	}
 	if len(e.DNS) == 0 && (e.FullV4 || e.FullV6) {
 		e.DNS = FallbackDNS

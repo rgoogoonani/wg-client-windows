@@ -5,13 +5,7 @@ package awg
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -20,146 +14,18 @@ import (
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/config"
+	"github.com/rgoogoonani/wg-client-windows/internal/serverdns"
 	"github.com/rgoogoonani/wg-client-windows/internal/tunnel"
 )
 
-// bogusPrefixes are answers returned by DNS hijacking on filtered networks
-// (e.g. 10.10.34.0/24 in Iran) or that can never be a VPN server.
-var bogusPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("10.10.34.0/24"),
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("::1/128"),
-}
-
-func isBogus(a netip.Addr) bool {
-	a = a.Unmap()
-	for _, p := range bogusPrefixes {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
-}
-
-// DoHServers are DNS-over-HTTPS JSON endpoints addressed by IP so they work
-// even when the system DNS is broken or poisoned.
-var DoHServers = []string{
-	"https://1.1.1.1/dns-query",
-	"https://8.8.8.8/resolve",
-	"https://9.9.9.9:5053/dns-query",
-}
-
-// HTTPClientForDoH is used for DNS-over-HTTPS lookups. It can be replaced to
-// bind lookups to the physical network interface.
-var HTTPClientForDoH = &http.Client{
-	Timeout: 6 * time.Second,
-	Transport: &http.Transport{
-		Proxy:               nil,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout: 5 * time.Second,
-	},
-}
-
-func pickAddr(addrs []netip.Addr) (netip.Addr, bool) {
-	var v6 netip.Addr
-	for _, a := range addrs {
-		a = a.Unmap()
-		if isBogus(a) {
-			continue
-		}
-		if a.Is4() {
-			return a, true
-		}
-		if !v6.IsValid() {
-			v6 = a
-		}
-	}
-	return v6, v6.IsValid()
-}
-
-func dohLookup(ctx context.Context, client *http.Client, server, host string) (netip.Addr, error) {
-	for _, typ := range []string{"A", "AAAA"} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"?name="+host+"&type="+typ, nil)
-		if err != nil {
-			return netip.Addr{}, err
-		}
-		req.Header.Set("Accept", "application/dns-json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return netip.Addr{}, err
-		}
-		var body struct {
-			Answer []struct {
-				Type int    `json:"type"`
-				Data string `json:"data"`
-			} `json:"Answer"`
-		}
-		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body)
-		resp.Body.Close()
-		if err != nil {
-			return netip.Addr{}, err
-		}
-		var addrs []netip.Addr
-		for _, a := range body.Answer {
-			if a.Type == 1 || a.Type == 28 {
-				if ip, err := netip.ParseAddr(a.Data); err == nil {
-					addrs = append(addrs, ip)
-				}
-			}
-		}
-		if a, ok := pickAddr(addrs); ok {
-			return a, nil
-		}
-	}
-	return netip.Addr{}, errors.New("no address")
-}
-
-// Resolve resolves a VPN server host name. The system resolver is tried
-// first; if it fails or returns a hijacked answer, DNS-over-HTTPS is used.
+// Resolve finds a VPN server's address (IPv4 preferred). It also works
+// while a tunnel that lost its server owns the computer's DNS.
 func Resolve(ctx context.Context, host string) (netip.Addr, error) {
-	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		return a.Unmap(), nil
+	addrs, err := serverdns.Default.Lookup(ctx, host)
+	if err != nil {
+		return netip.Addr{}, tunnel.Errorf(tunnel.CodeResolveFailed, "cannot find the server %q: %v", host, err)
 	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	addrs, err := net.DefaultResolver.LookupNetIP(cctx, "ip", host)
-	cancel()
-	if err == nil {
-		if a, ok := pickAddr(addrs); ok {
-			return a, nil
-		}
-	}
-	for _, s := range DoHServers {
-		if ctx.Err() != nil {
-			break
-		}
-		if a, derr := dohLookup(ctx, HTTPClientForDoH, s, host); derr == nil {
-			return a, nil
-		}
-	}
-	if err == nil {
-		err = errors.New("the server name resolved to a blocked address")
-	}
-	return netip.Addr{}, tunnel.Errorf(tunnel.CodeResolveFailed, "cannot find the server %q: %v", host, err)
-}
-
-// ResolveVia resolves a host using DNS-over-HTTPS through the given client
-// first (used when the system resolver is routed into a broken tunnel), then
-// the system resolver.
-func ResolveVia(ctx context.Context, host string, client *http.Client) (netip.Addr, error) {
-	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		return a.Unmap(), nil
-	}
-	for _, s := range DoHServers {
-		if ctx.Err() != nil {
-			break
-		}
-		if a, err := dohLookup(ctx, client, s, host); err == nil {
-			return a, nil
-		}
-	}
-	return Resolve(ctx, host)
+	return addrs[0], nil
 }
 
 // ResolvePeers resolves all peer endpoints of a config.
@@ -237,17 +103,57 @@ func NewLogger(logf func(string, ...any), verbose bool) *device.Logger {
 	return l
 }
 
-// endpointsChanged reports whether re-resolving produced new addresses.
-func endpointsChanged(a, b map[int]netip.AddrPort) bool {
-	if len(a) != len(b) {
-		return true
+// refreshEndpoints gets a stuck device going again: it looks the servers up
+// once more, moves on to a server's next address when it has several, opens
+// new sockets (the old ones may hang on a network that is gone; rebound
+// runs right after) and starts new handshakes.
+func refreshEndpoints(ctx context.Context, dev *device.Device, cfg *config.WGConfig, current map[int]netip.AddrPort, rebound func()) (map[int]netip.AddrPort, error) {
+	next := map[int]netip.AddrPort{}
+	changed := false
+	var lookupErr error
+	for i, p := range cfg.Peers {
+		if p.Endpoint.IsEmpty() {
+			continue
+		}
+		addrs, err := serverdns.Default.Lookup(ctx, p.Endpoint.Host)
+		if err != nil {
+			lookupErr = tunnel.Errorf(tunnel.CodeResolveFailed, "cannot find the server %q: %v", p.Endpoint.Host, err)
+			next[i] = current[i]
+			continue
+		}
+		next[i] = netip.AddrPortFrom(nextAddr(addrs, current[i].Addr()), p.Endpoint.Port)
+		changed = changed || next[i] != current[i]
 	}
-	for k, v := range a {
-		if b[k] != v {
-			return true
+	if changed {
+		if err := dev.IpcSet(endpointUAPI(cfg, next)); err != nil {
+			return current, err
 		}
 	}
-	return false
+	if err := dev.BindUpdate(); err != nil {
+		return next, fmt.Errorf("opening new sockets: %w", err)
+	}
+	if rebound != nil {
+		rebound()
+	}
+	for _, p := range cfg.Peers {
+		if peer := dev.LookupPeer(device.NoisePublicKey(p.PublicKey)); peer != nil && !p.Endpoint.IsEmpty() {
+			// The server may have forgotten the current keys. This also
+			// allows a new handshake right after an unanswered one.
+			peer.ExpireCurrentKeypairs()
+			_ = peer.SendHandshakeInitiation(false)
+		}
+	}
+	return next, lookupErr
+}
+
+// nextAddr picks the address after cur, or the first one.
+func nextAddr(addrs []netip.Addr, cur netip.Addr) netip.Addr {
+	for i, a := range addrs {
+		if a == cur {
+			return addrs[(i+1)%len(addrs)]
+		}
+	}
+	return addrs[0]
 }
 
 // endpointUAPI renders a UAPI fragment updating only peer endpoints.

@@ -46,20 +46,7 @@ func (d InterfaceDialer) DialContext(ctx context.Context, network, addr string) 
 	if idx == 0 {
 		return nil, ErrNoInterface
 	}
-	nd := net.Dialer{Control: func(nw, address string, c syscall.RawConn) error {
-		var serr error
-		err := c.Control(func(fd uintptr) {
-			fam := winipcfg.AddressFamily(windows.AF_INET)
-			if nw == "tcp6" || nw == "udp6" {
-				fam = windows.AF_INET6
-			}
-			serr = SetUnicastInterface(windows.Handle(fd), fam, idx)
-		})
-		if err != nil {
-			return err
-		}
-		return serr
-	}}
+	nd := net.Dialer{Control: pinTo(idx)}
 	// The capture adapter carries no IPv6; prefer IPv4.
 	switch network {
 	case "tcp":
@@ -68,4 +55,30 @@ func (d InterfaceDialer) DialContext(ctx context.Context, network, addr string) 
 		network = "udp4"
 	}
 	return nd.DialContext(ctx, network, addr)
+}
+
+// ListenPacket implements the split engine's PacketDialer: one UDP socket
+// that reaches any peer through the interface.
+func (d InterfaceDialer) ListenPacket(ctx context.Context) (net.PacketConn, error) {
+	idx := d.Index()
+	if idx == 0 {
+		return nil, ErrNoInterface
+	}
+	lc := net.ListenConfig{Control: pinTo(idx)}
+	return lc.ListenPacket(ctx, "udp4", ":0")
+}
+
+// pinTo returns a socket control function that binds sockets to an interface.
+func pinTo(idx uint32) func(network, address string, c syscall.RawConn) error {
+	return func(network, _ string, c syscall.RawConn) error {
+		fam := winipcfg.AddressFamily(windows.AF_INET)
+		if network == "tcp6" || network == "udp6" {
+			fam = windows.AF_INET6
+		}
+		var serr error
+		if err := c.Control(func(fd uintptr) { serr = SetUnicastInterface(windows.Handle(fd), fam, idx) }); err != nil {
+			return err
+		}
+		return serr
+	}
 }

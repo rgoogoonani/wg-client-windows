@@ -38,10 +38,15 @@ type MonitorParams struct {
 }
 
 type pathMonitor struct {
+	// build is held while the monitor is replaced or stopped; mu only for
+	// a look at the fields, so a report never waits for that.
+	build sync.Mutex
+
 	mu      sync.Mutex
 	mon     *monitor.Monitor
 	params  MonitorParams
 	conn    tunnel.Conn
+	network string // the physical network it was built for
 	expires time.Time
 	last    *monitor.Snapshot
 	stopCh  chan struct{}
@@ -188,37 +193,65 @@ func (c *Core) startMonitor(p MonitorParams, pinned bool) monitor.Snapshot {
 	if !connected {
 		conn = nil
 	}
+	network := c.networkID()
 	pm := &c.pathmon
+	pm.build.Lock()
+	defer pm.build.Unlock()
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
 	pm.expires = time.Now().Add(monitorTTL)
 	pm.pinned = pm.pinned || pinned
-	if pm.mon != nil && pm.params == p && pm.conn == conn {
-		if pm.last != nil {
-			return *pm.last
+	old, last := pm.mon, pm.last
+	same := old != nil && pm.params == p && pm.conn == conn && pm.network == network
+	if !same {
+		pm.mon = nil
+	}
+	pm.mu.Unlock()
+	if same {
+		if last != nil {
+			return *last
 		}
-		return pm.mon.Snapshot()
+		return old.Snapshot()
 	}
-	if pm.mon != nil {
-		pm.mon.Stop()
+	if old != nil {
+		old.Stop()
 	}
-	pm.params, pm.conn, pm.last = p, conn, nil
-	pm.mon = monitor.New(p.ProfileID, c.buildHops(p, conn, connected), func(s monitor.Snapshot) {
+	var mon *monitor.Monitor
+	mon = monitor.New(p.ProfileID, c.buildHops(p, conn, connected), func(s monitor.Snapshot) {
 		pm.mu.Lock()
-		pm.last = &s
+		current := pm.mon == mon
+		if current {
+			pm.last = &s
+		}
 		pm.mu.Unlock()
-		c.Bus.Publish("monitor", s)
+		if current {
+			c.Bus.Publish("monitor", s)
+		}
 	})
-	pm.mon.Start()
+	pm.mu.Lock()
+	pm.mon, pm.params, pm.conn, pm.network, pm.last = mon, p, conn, network, nil
 	if pm.stopCh == nil {
 		pm.stopCh = make(chan struct{})
 		go c.monitorWatchdog(pm.stopCh)
 	}
-	return pm.mon.Snapshot()
+	pm.mu.Unlock()
+	mon.Start()
+	return mon.Snapshot()
+}
+
+// networkID tells physical networks apart: measurements outside the VPN are
+// bound to the network they started on.
+func (c *Core) networkID() string {
+	if c.opts.Gateway != nil {
+		gw, _ := c.opts.Gateway()
+		return gw.String()
+	}
+	return physicalNetwork()
 }
 
 func (c *Core) stopMonitor(unpin bool) {
 	pm := &c.pathmon
+	pm.build.Lock()
+	defer pm.build.Unlock()
 	pm.mu.Lock()
 	if unpin {
 		pm.pinned = false
@@ -249,7 +282,7 @@ func (c *Core) monitorWatchdog(stop <-chan struct{}) {
 		pm := &c.pathmon
 		pm.mu.Lock()
 		expired := !pm.pinned && time.Now().After(pm.expires)
-		params, cur := pm.params, pm.conn
+		params, cur, network := pm.params, pm.conn, pm.network
 		running := pm.mon != nil
 		pm.mu.Unlock()
 		if !running {
@@ -265,7 +298,7 @@ func (c *Core) monitorWatchdog(stop <-chan struct{}) {
 			conn = nil
 		}
 		want := c.resolveMonitorProfile(MonitorParams{ProfileID: ""})
-		if (connected && active == params.ProfileID && conn != cur) || (!connected && cur != nil) || (connected && params.ProfileID != active && want == active && cur == nil) {
+		if c.networkID() != network || (connected && active == params.ProfileID && conn != cur) || (!connected && cur != nil) || (connected && params.ProfileID != active && want == active && cur == nil) {
 			if connected && params.ProfileID != active {
 				params.ProfileID = active
 			}

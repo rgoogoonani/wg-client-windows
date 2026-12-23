@@ -120,7 +120,7 @@ export function MenuButton({ trigger, items }: { trigger: ReactNode; items: { la
   }, [open]);
   return (
     <div ref={ref} style={{ position: "relative" }}>
-      <button className="btn ghost icon sm" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}>
+      <button className="btn ghost icon sm" onClick={() => setOpen((o) => !o)} title={t("common.more")} aria-label={t("common.more")} aria-haspopup="menu" aria-expanded={open}>
         {trigger}
       </button>
       {open && (

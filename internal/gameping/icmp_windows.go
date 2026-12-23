@@ -52,7 +52,7 @@ func osPing(ctx context.Context, src, ip netip.Addr, timeout time.Duration) (tim
 		}
 	}
 	if timeout < 50*time.Millisecond {
-		return 0, ctx.Err()
+		return 0, context.DeadlineExceeded // too little time left to tell
 	}
 	ip = ip.Unmap()
 	data := echoPayload()

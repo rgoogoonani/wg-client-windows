@@ -7,11 +7,13 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 
+	"github.com/rgoogoonani/wg-client-windows/internal/udpbind"
 	"github.com/rgoogoonani/wg-client-windows/internal/winnet"
 )
 
@@ -22,7 +24,7 @@ func e2e(t *testing.T) {
 	if os.Getenv("WGC_E2E") != "1" {
 		t.Skip("set WGC_E2E=1 to run end-to-end tests (needs administrator)")
 	}
-	t.Cleanup(Disable)
+	t.Cleanup(func() { Release(); Disable() })
 }
 
 // dnsQuery sends one DNS query for example.com to server and waits for
@@ -72,7 +74,7 @@ func bindQuery(t *testing.T, server string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := conn.NewDefaultBind()
+	b := udpbind.New()
 	fns, _, err := b.Open(0)
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +165,92 @@ func TestE2EFirewallPermitsThisProcess(t *testing.T) {
 	}
 	if !otherProcessReaches(t) {
 		t.Fatal("DNS restriction blocked other traffic of another program")
+	}
+}
+
+// Between two tunnels the kill switch's rules stay; servers announced later
+// pass them.
+func TestE2EFirewallHold(t *testing.T) {
+	e2e(t)
+	if !otherProcessReaches(t) {
+		t.Skip("no internet before the test")
+	}
+	tunnel := Options{TunLUIDs: []uint64{1}, BlockAll: true, AllowLAN: true, RestrictDNS: true, DNSServers: []netip.Addr{netip.MustParseAddr("10.0.0.1")}, BlockIPv6: true}
+	hold := Options{BlockAll: true, AllowLAN: true}
+	step := func(what string, open bool) {
+		t.Helper()
+		if err := dnsQuery("1.1.1.1:53"); err != nil {
+			t.Fatalf("%s: this process is blocked: %v", what, err)
+		}
+		if otherProcessReaches(t) != open {
+			t.Fatalf("%s: other programs reach the internet: %v, want %v", what, !open, open)
+		}
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(Enable(tunnel))
+	check(Hold(hold))
+	step("tunnel", false)
+	Disable()
+	step("no tunnel, held", false)
+	check(PermitServer(netip.MustParseAddrPort("1.1.1.1:80")))
+	step("server permitted", true)
+	check(Enable(Options{RestrictDNS: true, DNSServers: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}))
+	step("tunnel without a kill switch", true)
+	Disable()
+	Release()
+	step("released", true)
+	check(Hold(hold))
+	step("held without a tunnel before", false)
+	Release()
+	step("released again", true)
+}
+
+// The rules must be right each time, also while the Go runtime moves
+// memory around: a kill switch once blocked its own tunnel now and then.
+func TestE2EFirewallRulesAreStable(t *testing.T) {
+	e2e(t)
+	if err := dnsQuery("1.1.1.1:53"); err != nil {
+		t.Skipf("no internet before the test: %v", err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	for range 2 {
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					runtime.GC()
+				}
+			}
+		}()
+	}
+	var grow func(n int) int
+	grow = func(n int) int {
+		var pad [512]byte
+		if n == 0 {
+			return int(pad[0])
+		}
+		return grow(n-1) + int(pad[n%512])
+	}
+	for i := range 25 {
+		errs := make(chan error)
+		go func() { // a new stack each time, grown so that it shrinks again
+			grow(200)
+			errs <- Enable(Options{TunLUIDs: []uint64{1}, BlockAll: true, AllowLAN: i%2 == 0, RestrictDNS: true, DNSServers: []netip.Addr{netip.MustParseAddr("10.0.0.1")}})
+		}()
+		if err := <-errs; err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		if err := dnsQuery("1.1.1.1:53"); err != nil {
+			t.Fatalf("round %d: the kill switch blocks its own process: %v", i, err)
+		}
 	}
 }
 

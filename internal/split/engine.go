@@ -32,6 +32,18 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
+// PacketDialer is implemented by dialers that can open one UDP socket for
+// many peers. Programs then keep one public port for all of them (what
+// games, voice chat and calls need), instead of one per server.
+type PacketDialer interface {
+	ListenPacket(ctx context.Context) (net.PacketConn, error)
+}
+
+// Pinger sends one echo request and waits for the reply.
+type Pinger interface {
+	Ping(ctx context.Context, ip netip.Addr, timeout time.Duration) (time.Duration, error)
+}
+
 // Owner finds the program that owns a local socket of the capture adapter.
 type Owner interface {
 	Lookup(network string, local netip.AddrPort) (App, bool)
@@ -47,10 +59,13 @@ type Options struct {
 	DNSAddr netip.Addr
 	VPN     Dialer
 	Direct  Dialer
-	Owner   Owner
-	Rules   *Rules
-	DNS     DNSConfig
-	Logf    func(string, ...any)
+	// PingVPN and PingDirect carry echo requests (ping); without them pings
+	// get no answer.
+	PingVPN, PingDirect Pinger
+	Owner               Owner
+	Rules               *Rules
+	DNS                 DNSConfig
+	Logf                func(string, ...any)
 }
 
 // Engine is a running split tunnel.
@@ -64,7 +79,11 @@ type Engine struct {
 
 	mu   sync.Mutex
 	apps map[string]*appCounter
+	// open are the outside connections, closed together with the engine.
+	open map[io.Closer]struct{}
+	udp  map[udpKey]*udpSession
 
+	pings  chan struct{} // limits pings in flight
 	flows  atomic.Int64
 	errLog errLimiter
 	cancel context.CancelFunc
@@ -118,7 +137,7 @@ func Start(opts Options) (*Engine, error) {
 		{Destination: header.IPv4EmptySubnet, NIC: nicID},
 		{Destination: header.IPv6EmptySubnet, NIC: nicID},
 	})
-	e := &Engine{opts: opts, stack: s, ep: ep, apps: map[string]*appCounter{}}
+	e := &Engine{opts: opts, stack: s, ep: ep, apps: map[string]*appCounter{}, open: map[io.Closer]struct{}{}, udp: map[udpKey]*udpSession{}, pings: make(chan struct{}, 64)}
 	e.rules.Store(opts.Rules)
 	e.dns = newDNSProxy(e, opts.DNS)
 
@@ -144,8 +163,36 @@ func (e *Engine) Close() {
 		return
 	}
 	e.cancel()
+	e.mu.Lock()
+	open := e.open
+	e.open = nil
+	e.mu.Unlock()
+	for c := range open {
+		c.Close()
+	}
 	e.stack.Close()
 	e.ep.Close()
+}
+
+// track registers an outside connection; it reports false (and closes c)
+// when the engine is already closed.
+func (e *Engine) track(c io.Closer) bool {
+	e.mu.Lock()
+	ok := e.open != nil
+	if ok {
+		e.open[c] = struct{}{}
+	}
+	e.mu.Unlock()
+	if !ok {
+		c.Close()
+	}
+	return ok
+}
+
+func (e *Engine) untrack(c io.Closer) {
+	e.mu.Lock()
+	delete(e.open, c)
+	e.mu.Unlock()
 }
 
 // Wait waits for the packet pumps to finish (after the device is closed).
@@ -202,6 +249,10 @@ func (e *Engine) readDevice() {
 		for i := 0; i < n; i++ {
 			pkt := bufs[i][devOffset : devOffset+sizes[i]]
 			if len(pkt) == 0 || e.closed.Load() {
+				continue
+			}
+			if isEchoRequest(pkt) && !e.toUs(pkt) {
+				e.handlePing(pkt)
 				continue
 			}
 			pb := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(pkt)})
@@ -287,6 +338,11 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 		}
 		r.Complete(false)
 		in := gonet.NewTCPConn(&wq, ep)
+		if !e.track(out) {
+			in.Close()
+			return
+		}
+		defer e.untrack(out)
 		var c *appCounter
 		if route == RouteVPN {
 			c = e.counter(app, known)
@@ -299,30 +355,63 @@ func (e *Engine) handleTCP(r *tcp.ForwarderRequest) {
 
 type closeWriter interface{ CloseWrite() error }
 
-// relayTCP copies both ways, propagating half-closes.
+// countReader counts bytes while they flow, so usage of long connections
+// (downloads, games) shows up at once.
+type countReader struct {
+	io.Reader
+	n *atomic.Uint64
+}
+
+func (r countReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	r.n.Add(uint64(n))
+	return n, err
+}
+
+// halfClosedIdle ends connections whose other side stays silent after one
+// side has finished (a program that is gone never answers).
+var halfClosedIdle = 5 * time.Minute
+
+// idleReader gives up when nothing arrives for a while after half was set.
+type idleReader struct {
+	net.Conn
+	half *atomic.Bool
+}
+
+func (r idleReader) Read(b []byte) (int, error) {
+	if r.half.Load() {
+		_ = r.Conn.SetReadDeadline(time.Now().Add(halfClosedIdle))
+	}
+	return r.Conn.Read(b)
+}
+
+// relayTCP copies both ways, propagating half-closes; a broken side ends
+// both.
 func relayTCP(in *gonet.TCPConn, out net.Conn, c *appCounter) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		n, _ := io.Copy(out, in) // app -> internet
-		if c != nil {
-			c.tx.Add(uint64(n))
-		}
-		if cw, ok := out.(closeWriter); ok {
-			cw.CloseWrite()
-		} else {
+	if c == nil {
+		c = &appCounter{} // direct: not counted
+	}
+	var half atomic.Bool
+	pipe := func(to, from net.Conn, n *atomic.Uint64) {
+		_, err := io.Copy(to, countReader{idleReader{from, &half}, n})
+		if err != nil {
+			in.Close()
 			out.Close()
+			return
 		}
-	}()
+		if cw, ok := to.(closeWriter); !ok || cw.CloseWrite() != nil {
+			to.Close()
+		}
+		half.Store(true)
+		_ = to.SetReadDeadline(time.Now().Add(halfClosedIdle))
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		n, _ := io.Copy(in, out) // internet -> app
-		if c != nil {
-			c.rx.Add(uint64(n))
-		}
-		in.CloseWrite()
+		pipe(out, in, &c.tx) // app -> internet
 	}()
+	pipe(in, out, &c.rx) // internet -> app
 	wg.Wait()
 	in.Close()
 	out.Close()
@@ -347,6 +436,20 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 			return
 		}
 		route, app, known := e.route("udp", src, dst)
+		var c *appCounter
+		if route == RouteVPN {
+			c = e.counter(app, known)
+		}
+		if pd, ok := e.dialer(route).(PacketDialer); ok {
+			ses, err := e.udpSession(udpKey{src, route, app.PID}, pd, c)
+			if err != nil {
+				e.logErr("split: %s: udp %s via %s failed: %v", appName(app, known), dst, route, err)
+				in.Close()
+				return
+			}
+			ses.serve(in, dst)
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		out, err := e.dialer(route).DialContext(ctx, "udp", dst.String())
 		cancel()
@@ -355,10 +458,11 @@ func (e *Engine) handleUDP(r *udp.ForwarderRequest) {
 			in.Close()
 			return
 		}
-		var c *appCounter
-		if route == RouteVPN {
-			c = e.counter(app, known)
+		if !e.track(out) {
+			in.Close()
+			return
 		}
+		defer e.untrack(out)
 		e.flows.Add(1)
 		defer e.flows.Add(-1)
 		relayUDP(in, out, c)

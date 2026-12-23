@@ -191,7 +191,7 @@ func TestEngineOnLinuxTUN(t *testing.T) {
 	eng, err := Start(Options{
 		Device: dev, MTU: 1420, DNSAddr: netip.MustParseAddr("198.18.0.2"),
 		VPN: vpn.Net(), Direct: direct, Owner: owner, Rules: rules,
-		DNS:  DNSConfig{VPN: []netip.AddrPort{netip.MustParseAddrPort("10.99.0.1:53")}, Direct: []netip.AddrPort{netip.MustParseAddrPort("203.0.113.53:53")}},
+		DNS:  DNSConfig{VPN: Servers(netip.MustParseAddrPort("10.99.0.1:53")), Direct: Servers(netip.MustParseAddrPort("203.0.113.53:53"))},
 		Logf: t.Logf,
 	})
 	if err != nil {
@@ -258,5 +258,138 @@ func TestEngineOnLinuxTUN(t *testing.T) {
 	}
 	if body, err := httpGet(t, 0, "http://10.99.0.1/"); err != nil || body != awgserver.Body {
 		t.Fatalf("other program via VPN in exclude mode: %q %v", body, err)
+	}
+}
+
+type pingFunc func(ip netip.Addr) error
+
+func (f pingFunc) Ping(_ context.Context, ip netip.Addr, _ time.Duration) (time.Duration, error) {
+	return 0, f(ip)
+}
+
+// TestEngineRealTraffic covers what programs notice: honest pings, one
+// public port per UDP socket, and usage counted while data still flows.
+func TestEngineRealTraffic(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	if _, err := exec.LookPath("ip"); err != nil {
+		t.Skip("needs iproute2")
+	}
+	dev, err := tun.CreateTUN("wgcsplit1", 1420)
+	if err != nil {
+		t.Skipf("cannot create TUN: %v", err)
+	}
+	defer dev.Close()
+	run(t, "addr", "add", "198.18.4.1/30", "dev", "wgcsplit1")
+	run(t, "link", "set", "wgcsplit1", "up")
+	run(t, "route", "add", "10.99.0.0/24", "dev", "wgcsplit1", "metric", "1")
+	run(t, "route", "add", "203.0.113.0/24", "dev", "wgcsplit1", "metric", "1")
+
+	srv, err := awgserver.Start("127.0.0.1", awgserver.DefaultObfuscation, "10.99.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	parsed, err := config.Parse(srv.ClientConfig, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	vpn, err := awg.NewNetTunnel(ctx, parsed.WG, awg.NetTunnelOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vpn.Close()
+
+	var pinged sync.Map
+	eng, err := Start(Options{
+		Device: dev, MTU: 1420, DNSAddr: netip.MustParseAddr("198.18.4.2"),
+		VPN: vpn.Dialer(), Direct: &mapDialer{}, Rules: &Rules{Mode: store.SplitOff},
+		PingVPN: pingFunc(func(ip netip.Addr) error {
+			pinged.Store(ip, true)
+			if ip == srv.ServerAddr {
+				return nil
+			}
+			return context.DeadlineExceeded
+		}),
+		Logf: t.Logf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+
+	// Ping: answered when the server answers, silent when it does not.
+	if out, err := exec.Command("ping", "-c", "1", "-W", "2", "10.99.0.1").CombinedOutput(); err != nil {
+		t.Errorf("ping to a live server failed: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("ping", "-c", "1", "-W", "1", "203.0.113.7").CombinedOutput(); err == nil {
+		t.Errorf("a server that does not exist answers pings:\n%s", out)
+	}
+	if _, ok := pinged.Load(netip.MustParseAddr("203.0.113.7")); !ok {
+		t.Error("the ping never reached the VPN")
+	}
+
+	// One UDP socket, two servers: both see the same port, and a peer the
+	// program has not written to yet can reach it.
+	uc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("198.18.4.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uc.Close()
+	who := &net.UDPAddr{IP: net.ParseIP("10.99.0.1"), Port: awgserver.WhoPort}
+	got := map[string]string{}
+	buf := make([]byte, 100)
+	for i := 0; i < 2; i++ {
+		uc.WriteTo([]byte("who am I"), who)
+		for len(got) < 2 {
+			uc.SetReadDeadline(time.Now().Add(5 * time.Second))
+			n, from, err := uc.ReadFrom(buf)
+			if err != nil {
+				t.Fatalf("got only %v: %v", got, err)
+			}
+			got[from.String()] = string(buf[:n])
+		}
+	}
+	if got["10.99.0.1:7772"] != "hello from another port" {
+		t.Errorf("an unexpected peer did not get through: %v", got)
+	}
+	seen := got["10.99.0.1:7771"]
+	uc.WriteTo([]byte("echo"), &net.UDPAddr{IP: net.ParseIP("10.99.0.1"), Port: awgserver.EchoPort})
+	eng.mu.Lock()
+	sessions := len(eng.udp)
+	eng.mu.Unlock()
+	if sessions != 1 {
+		t.Errorf("%d outside sockets for one program socket (seen as %s)", sessions, seen)
+	}
+
+	// Usage of a connection that is still open.
+	c, err := net.Dial("tcp4", "10.99.0.1:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprintf(c, "GET /big HTTP/1.1\r\nHost: x\r\n\r\n")
+	if _, err := io.CopyN(io.Discard, c, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if rx := eng.Apps()["other"].Rx; rx < 1<<20 {
+		t.Errorf("only %d bytes counted while the download runs", rx)
+	}
+
+	// Closing the engine closes the outside connections.
+	eng.Close()
+	eng.mu.Lock()
+	left := len(eng.udp)
+	eng.mu.Unlock()
+	for end := time.Now().Add(3 * time.Second); (eng.Flows() > 0 || left > 0) && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		eng.mu.Lock()
+		left = len(eng.udp)
+		eng.mu.Unlock()
+	}
+	if eng.Flows() != 0 || left != 0 {
+		t.Errorf("%d flows and %d UDP sockets left after closing", eng.Flows(), left)
 	}
 }

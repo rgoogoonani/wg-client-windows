@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-
 	"net/http"
 	"net/netip"
 	"path/filepath"
@@ -23,11 +22,25 @@ const DirectID = "direct"
 // gameState holds the catalog and the latest test results.
 type gameState struct {
 	catalog *gameping.Catalog
+	// job is the running game or region test.
+	job job
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
+	mu sync.Mutex
 	// last ranking per "game/region".
 	last map[string]GameRanking
+}
+
+func (g *gameState) ranking(gameID, regionID string) (GameRanking, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	rk, ok := g.last[gameID+"/"+regionID]
+	return rk, ok
+}
+
+func (g *gameState) keep(rk GameRanking) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.last[rk.GameID+"/"+rk.RegionID] = rk
 }
 
 // GameEntry is one line of a ranking.
@@ -162,18 +175,85 @@ type GameTestParams struct {
 	Direct bool `json:"direct"`
 }
 
-func (c *Core) startGameJob(fn func(ctx context.Context)) {
-	c.games.mu.Lock()
-	if c.games.cancel != nil {
-		c.games.cancel()
+// Events of the game tests; they are also the kinds of the job.
+const (
+	eventGameTest    = "gametest"
+	eventGameRegions = "gameregions"
+)
+
+// beginGameJob starts a game or region test, ending the one before.
+func (c *Core) beginGameJob(kind string) (r *run, say func(map[string]any) bool) {
+	r = c.games.job.begin(kind, 5*time.Minute, func(kind string) {
+		c.Bus.Publish(kind, map[string]any{"state": "cancelled"})
+	})
+	return r, func(m map[string]any) bool {
+		return r.report(func() { c.Bus.Publish(kind, m) })
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	c.games.cancel = cancel
-	c.games.mu.Unlock()
-	go func() {
-		defer cancel()
-		fn(ctx)
-	}()
+}
+
+// measureGame measures one region through the given profiles (DirectID:
+// without VPN) and ranks them. report is called for each result. ok is
+// false when the test was cut short.
+func (c *Core) measureGame(ctx context.Context, region gameping.Region, ids []string, report func(GameEntry)) (entries []GameEntry, ok bool) {
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		sem = make(chan struct{}, 3)
+	)
+	add := func(id string, r gameping.Result, code string) {
+		if ctx.Err() != nil {
+			return // says nothing about the profile
+		}
+		e := GameEntry{ProfileID: id, Result: r, ErrorCode: code}
+		mu.Lock()
+		entries = append(entries, e)
+		mu.Unlock()
+		if report != nil {
+			report(e)
+		}
+	}
+	for _, id := range ids {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			if id == DirectID {
+				add(id, gameping.MeasureRegion(ctx, bypass(c), region, gameping.Options{}), "")
+				return
+			}
+			// OpenVPN test connections wait for their own slots.
+			if !c.isOVPNTest(id) {
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				defer func() { <-sem }()
+			}
+			pr, release, err := c.profileProber(ctx, id)
+			if err != nil {
+				code := tunnel.ErrorCode(err)
+				var re *RPCError
+				if errors.As(err, &re) {
+					code = re.Code
+				}
+				add(id, gameping.Result{Grade: gameping.GradeNone, Error: err.Error()}, code)
+				return
+			}
+			defer release()
+			add(id, gameping.MeasureRegion(ctx, pr, region, gameping.Options{}), "")
+		}(id)
+	}
+	wg.Wait()
+	gameping.Sort(entries, func(e GameEntry) gameping.Result { return e.Result })
+	return entries, ctx.Err() == nil
+}
+
+func (c *Core) profileIDs() []string {
+	var ids []string
+	for _, p := range c.Store.List() {
+		ids = append(ids, p.ID)
+	}
+	return ids
 }
 
 // gameTest measures one region through every profile and ranks them.
@@ -188,70 +268,62 @@ func (c *Core) gameTest(ctx context.Context, p GameTestParams) (map[string]any, 
 	}
 	ids := p.IDs
 	if len(ids) == 0 {
-		for _, pr := range c.Store.List() {
-			ids = append(ids, pr.ID)
+		ids = c.profileIDs()
+	}
+	with := func(m map[string]any) map[string]any {
+		m["gameId"], m["regionId"] = g.ID, region.ID
+		return m
+	}
+	r, say := c.beginGameJob(eventGameTest)
+	say(with(map[string]any{"state": "start", "ids": ids}))
+	c.background(func() {
+		all := ids
+		if p.Direct {
+			all = append([]string{DirectID}, ids...)
+		}
+		entries, complete := c.measureGame(r.ctx, region, all, func(e GameEntry) {
+			say(with(map[string]any{"entry": e}))
+		})
+		rk := GameRanking{GameID: g.ID, RegionID: region.ID, At: time.Now().UTC(), Entries: entries}
+		r.finish(func() {
+			if complete {
+				c.games.keep(rk)
+			}
+			c.Bus.Publish(eventGameTest, with(map[string]any{"state": "done", "ranking": rk}))
+		})
+	})
+	return with(map[string]any{"count": len(ids)}), nil
+}
+
+// bestForGame returns the profile with the lowest ping to a game region,
+// testing first when the last ranking is too old.
+func (c *Core) bestForGame(ctx context.Context, gameID, regionID string, testing func(gameID, regionID string)) string {
+	g, err := c.games.catalog.Game(ctx, gameID)
+	if err != nil {
+		return ""
+	}
+	region, err := findRegion(g, regionID)
+	if err != nil {
+		return ""
+	}
+	rk, ok := c.games.ranking(g.ID, region.ID)
+	if !ok || time.Since(rk.At) > qualityMaxAge {
+		testing(g.ID, region.ID)
+		entries, complete := c.measureGame(ctx, region, c.profileIDs(), nil)
+		rk = GameRanking{GameID: g.ID, RegionID: region.ID, At: time.Now().UTC(), Entries: entries}
+		if complete {
+			c.games.keep(rk)
+			c.Bus.Publish(eventGameTest, map[string]any{"state": "done", "gameId": g.ID, "regionId": region.ID, "ranking": rk})
 		}
 	}
-	c.startGameJob(func(ctx context.Context) {
-		c.Bus.Publish("gametest", map[string]any{"state": "start", "gameId": g.ID, "regionId": region.ID, "ids": ids})
-		var (
-			mu      sync.Mutex
-			entries []GameEntry
-			wg      sync.WaitGroup
-			sem     = make(chan struct{}, 3)
-		)
-		report := func(id string, r gameping.Result, code string) {
-			e := GameEntry{ProfileID: id, Result: r, ErrorCode: code}
-			mu.Lock()
-			entries = append(entries, e)
-			mu.Unlock()
-			c.Bus.Publish("gametest", map[string]any{"gameId": g.ID, "regionId": region.ID, "entry": e})
+	for _, e := range rk.Entries {
+		if e.Result.OK && e.ProfileID != DirectID {
+			if _, err := c.Store.Get(e.ProfileID); err == nil {
+				return e.ProfileID
+			}
 		}
-		if p.Direct {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				report(DirectID, gameping.MeasureRegion(ctx, bypass(c), region, gameping.Options{}), "")
-			}()
-		}
-		for _, id := range ids {
-			wg.Add(1)
-			go func(id string) {
-				defer wg.Done()
-				// OpenVPN test connections wait for their own slots.
-				if !c.isOVPNTest(id) {
-					select {
-					case sem <- struct{}{}:
-					case <-ctx.Done():
-						return
-					}
-					defer func() { <-sem }()
-				}
-				pr, release, err := c.profileProber(ctx, id)
-				if err != nil {
-					code := tunnel.ErrorCode(err)
-					var re *RPCError
-					if errors.As(err, &re) {
-						code = re.Code
-					}
-					report(id, gameping.Result{Grade: gameping.GradeNone, Error: err.Error()}, code)
-					return
-				}
-				defer release()
-				report(id, gameping.MeasureRegion(ctx, pr, region, gameping.Options{}), "")
-			}(id)
-		}
-		wg.Wait()
-		mu.Lock()
-		gameping.Sort(entries, func(e GameEntry) gameping.Result { return e.Result })
-		rk := GameRanking{GameID: g.ID, RegionID: region.ID, At: time.Now().UTC(), Entries: entries}
-		mu.Unlock()
-		c.games.mu.Lock()
-		c.games.last[g.ID+"/"+region.ID] = rk
-		c.games.mu.Unlock()
-		c.Bus.Publish("gametest", map[string]any{"state": "done", "gameId": g.ID, "regionId": region.ID, "ranking": rk})
-	})
-	return map[string]any{"gameId": g.ID, "regionId": region.ID, "count": len(ids)}, nil
+	}
+	return ""
 }
 
 // gameRegions measures every region of a game through one profile (or
@@ -268,17 +340,21 @@ func (c *Core) gameRegions(ctx context.Context, gameID, profileID string) (map[s
 			profileID = DirectID
 		}
 	}
-	c.startGameJob(func(ctx context.Context) {
-		c.Bus.Publish("gameregions", map[string]any{"state": "start", "gameId": g.ID, "profileId": profileID, "count": len(g.Regions)})
-		var pr gameping.Prober
-		release := func() {}
-		if profileID == DirectID {
-			pr = bypass(c)
-		} else {
+	with := func(m map[string]any) map[string]any {
+		m["gameId"], m["profileId"] = g.ID, profileID
+		return m
+	}
+	r, say := c.beginGameJob(eventGameRegions)
+	say(with(map[string]any{"state": "start", "count": len(g.Regions)}))
+	c.background(func() {
+		pr, release := bypass(c), func() {}
+		if profileID != DirectID {
 			var err error
-			pr, release, err = c.profileProber(ctx, profileID)
+			pr, release, err = c.profileProber(r.ctx, profileID)
 			if err != nil {
-				c.Bus.Publish("gameregions", map[string]any{"state": "done", "gameId": g.ID, "profileId": profileID, "error": err.Error()})
+				r.finish(func() {
+					c.Bus.Publish(eventGameRegions, with(map[string]any{"state": "done", "error": err.Error(), "errorCode": tunnel.ErrorCode(err)}))
+				})
 				return
 			}
 		}
@@ -293,28 +369,33 @@ func (c *Core) gameRegions(ctx context.Context, gameID, profileID string) (map[s
 			wg    sync.WaitGroup
 			sem   = make(chan struct{}, 4)
 		)
-		for _, r := range g.Regions {
+		for _, rg := range g.Regions {
 			wg.Add(1)
-			go func(r gameping.Region) {
+			go func() {
 				defer wg.Done()
 				select {
 				case sem <- struct{}{}:
-				case <-ctx.Done():
+				case <-r.ctx.Done():
 					return
 				}
 				defer func() { <-sem }()
-				res := gameping.MeasureRegion(ctx, pr, r, gameping.Options{})
+				res := gameping.MeasureRegion(r.ctx, pr, rg, gameping.Options{})
+				if r.ctx.Err() != nil {
+					return
+				}
 				mu.Lock()
-				items = append(items, item{r.ID, res})
+				items = append(items, item{rg.ID, res})
 				mu.Unlock()
-				c.Bus.Publish("gameregions", map[string]any{"gameId": g.ID, "profileId": profileID, "regionId": r.ID, "result": res})
-			}(r)
+				say(with(map[string]any{"regionId": rg.ID, "result": res}))
+			}()
 		}
 		wg.Wait()
 		sort.SliceStable(items, func(i, j int) bool { return gameping.Better(items[i].Result, items[j].Result) })
-		c.Bus.Publish("gameregions", map[string]any{"state": "done", "gameId": g.ID, "profileId": profileID, "ranking": items})
+		r.finish(func() {
+			c.Bus.Publish(eventGameRegions, with(map[string]any{"state": "done", "ranking": items}))
+		})
 	})
-	return map[string]any{"gameId": g.ID, "profileId": profileID, "count": len(g.Regions)}, nil
+	return with(map[string]any{"count": len(g.Regions)}), nil
 }
 
 func bypass(c *Core) gameping.Prober {
@@ -355,19 +436,13 @@ func (c *Core) registerGameMethods() {
 		GameID   string `json:"gameId"`
 		RegionID string `json:"regionId"`
 	}) (*GameRanking, error) {
-		c.games.mu.Lock()
-		defer c.games.mu.Unlock()
-		if rk, ok := c.games.last[p.GameID+"/"+p.RegionID]; ok {
+		if rk, ok := c.games.ranking(p.GameID, p.RegionID); ok {
 			return &rk, nil
 		}
 		return nil, nil
 	})
 	c.methods["games.cancel"] = typed(func(ctx context.Context, _ empty) (empty, error) {
-		c.games.mu.Lock()
-		if c.games.cancel != nil {
-			c.games.cancel()
-		}
-		c.games.mu.Unlock()
+		c.games.job.stop()
 		return empty{}, nil
 	})
 }

@@ -4,6 +4,7 @@ package ovpn
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -202,7 +203,9 @@ func TestE2EOpenVPNCertificateOnly(t *testing.T) {
 // VPN by binding sockets to its adapter; check OpenVPN still reports the
 // adapter and the VPN gateway in that mode.
 func TestE2EOpenVPNRouteNoExec(t *testing.T) {
-	srv := ovpnserver.Start(t, ovpnserver.Options{})
+	srv := ovpnserver.Start(t, ovpnserver.Options{Push: []string{
+		"redirect-gateway def1", "dhcp-option DNS 10.98.0.53", "block-outside-dns",
+	}})
 	d := realDriver(t)
 	rec := &recorder{lines: []string{"route-noexec", "route 0.0.0.0 0.0.0.0 vpn_gateway 9000"}}
 	d.Platform = func(ctx context.Context, req *tunnel.Request) (Platform, error) { return rec, nil }
@@ -213,7 +216,8 @@ func TestE2EOpenVPNRouteNoExec(t *testing.T) {
 	defer conn.Close()
 	waitUp(t, conn)
 	ups, _ := rec.state()
-	if len(ups) != 1 || ups[0].Dev == "" || ups[0].RouteGateway.String() != srv.Gateway {
+	if len(ups) != 1 || ups[0].Dev == "" || ups[0].RouteGateway.String() != srv.Gateway ||
+		!ups[0].RedirectGateway || fmt.Sprint(ups[0].DNS) != "[10.98.0.53]" {
 		t.Fatalf("up info %+v (gateway %s)", ups, srv.Gateway)
 	}
 	dev := ups[0].Dev
@@ -242,7 +246,7 @@ func TestE2EOpenVPNRouteNoExec(t *testing.T) {
 // VPN through sockets bound to it.
 func TestE2EOpenVPNProbe(t *testing.T) {
 	srv := ovpnserver.Start(t, ovpnserver.Options{Push: []string{
-		"redirect-gateway def1", "dhcp-option DNS 10.98.0.53", "block-outside-dns",
+		"redirect-gateway def1", "dhcp-option DNS {gateway}", "block-outside-dns",
 	}})
 	d := realDriver(t)
 	routesBefore := ipRoutes(t)
@@ -253,7 +257,7 @@ func TestE2EOpenVPNProbe(t *testing.T) {
 	defer conn.Close()
 	waitUp(t, conn)
 	info := conn.Info()
-	if info.RedirectGateway || len(info.DNS) != 0 || info.RouteGateway.String() != srv.Gateway || info.Dev == "" {
+	if info.RedirectGateway || info.RouteGateway.String() != srv.Gateway || info.Dev == "" {
 		t.Fatalf("up info %+v (gateway %s)", info, srv.Gateway)
 	}
 	for _, r := range ipRoutes(t) {
@@ -268,6 +272,13 @@ func TestE2EOpenVPNProbe(t *testing.T) {
 	p := gameping.ProberFor(conn)
 	if p == nil {
 		t.Fatal("no prober for the test connection")
+	}
+	// Names are found through the VPN, not with the computer's DNS.
+	if got := httpThrough(t, conn, "http://"+ovpnserver.InsideName+":8080/"); got != ovpnserver.Body {
+		t.Fatalf("by name: body %q", got)
+	}
+	if ips, err := p.Resolve(context.Background(), ovpnserver.InsideName); err != nil || len(ips) != 1 || ips[0].String() != srv.Gateway {
+		t.Fatalf("the prober finds %v, %v", ips, err)
 	}
 	ap := netip.MustParseAddrPort(srv.Gateway + ":8080")
 	if _, err := p.Connect(context.Background(), ap, 3*time.Second); err != nil {
@@ -288,4 +299,108 @@ func ipRoutes(t *testing.T) []string {
 		t.Fatalf("ip route: %v %s", err, out)
 	}
 	return strings.Split(strings.TrimSpace(string(out)), "\n")
+}
+
+// A server that only knows an old cipher refuses OpenVPN's defaults. That
+// is neither a wrong password nor the end of the connection.
+func TestE2EOpenVPNOldCipher(t *testing.T) {
+	t.Parallel()
+	srv := ovpnserver.Start(t, ovpnserver.Options{Auth: true, Extra: []string{"data-ciphers AES-256-CBC", "cipher AES-256-CBC"}})
+	d := realDriver(t)
+	conn, err := d.Connect(context.Background(), newRequest(t, srv.ClientConfig(true), store.Secret{Username: srv.User, Password: srv.Password}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitUp(t, conn)
+	if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
+		t.Fatalf("body %q", got)
+	}
+}
+
+// The same with a wrong password still says so.
+func TestE2EOpenVPNOldCipherWrongPassword(t *testing.T) {
+	t.Parallel()
+	srv := ovpnserver.Start(t, ovpnserver.Options{Auth: true, Extra: []string{"data-ciphers AES-256-CBC", "cipher AES-256-CBC"}})
+	d := realDriver(t)
+	conn, err := d.Connect(context.Background(), newRequest(t, srv.ClientConfig(true), store.Secret{Username: srv.User, Password: "wrong"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(40 * time.Second):
+		t.Fatal("still running")
+	}
+	if code := tunnel.ErrorCode(conn.Err()); code != tunnel.CodeAuthFailed {
+		t.Fatalf("err = %v (code %q)", conn.Err(), code)
+	}
+}
+
+// A server name with a dead address first: the next one is tried soon.
+func TestE2EOpenVPNSecondAddress(t *testing.T) {
+	t.Parallel()
+	srv := ovpnserver.Start(t, ovpnserver.Options{Proto: "tcp"})
+	d := realDriver(t)
+	d.Lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.9"), netip.MustParseAddr(srv.Host)}, nil
+	}
+	rec := &recorder{}
+	d.Platform = func(ctx context.Context, req *tunnel.Request) (Platform, error) { return rec, nil }
+	text := strings.Replace(srv.ClientConfig(false), "remote "+srv.Host, "remote vpn.example.com", 1)
+	conn, err := d.Connect(context.Background(), newRequest(t, text, store.Secret{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitUp(t, conn)
+	if ups, _ := rec.state(); ups[0].Remote.Addr().String() != srv.Host {
+		t.Fatalf("connected to %v", ups[0].Remote)
+	}
+	// After a restart the good address comes first.
+	if err := conn.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	waitUp(t, conn)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if last := rec.server[len(rec.server)-1]; len(rec.server) != 3 || last.Addr().String() != srv.Host {
+		t.Errorf("addresses tried: %v", rec.server)
+	}
+}
+
+// Servers may hand out a session token instead of checking the password
+// every time. When it runs out, the login is simply used again.
+func TestE2EOpenVPNSessionTokenExpires(t *testing.T) {
+	t.Parallel()
+	srv := ovpnserver.Start(t, ovpnserver.Options{Auth: true, Extra: []string{"hand-window 3", "auth-gen-token 4", "reneg-sec 6"}})
+	d := realDriver(t)
+	rec := &recorder{}
+	d.Platform = func(ctx context.Context, req *tunnel.Request) (Platform, error) { return rec, nil }
+	conn, err := d.Connect(context.Background(), newRequest(t, srv.ClientConfig(true), store.Secret{Username: srv.User, Password: srv.Password}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		ups, _ := rec.state()
+		if len(ups) >= 2 {
+			break
+		}
+		select {
+		case <-conn.Done():
+			t.Fatalf("connection ended: %v", conn.Err())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the token never ran out")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if got := httpThrough(t, conn, "http://"+srv.Gateway+":8080/"); got != ovpnserver.Body {
+		t.Fatalf("body %q", got)
+	}
 }

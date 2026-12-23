@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -187,13 +188,32 @@ type Rules struct {
 	Iran *PrefixSet
 	// IranDomains sends addresses learned from .ir lookups directly.
 	IranDomains bool
-	// SelfPID is never routed through the VPN (avoids loops).
-	SelfPID uint32
+	// Reach returns what the VPN carries (a config with limited
+	// AllowedIPs); everything else goes directly. Nil: all addresses.
+	Reach func() *PrefixSet
+	// SelfPID and SelfPaths are never routed through the VPN: they carry
+	// VPN connections themselves.
+	SelfPID   uint32
+	SelfPaths []string
+}
+
+// Programs that update themselves live in a folder named after their
+// version (Discord\app-1.0.9200, WindowsApps\Name_1.2.3.0_x64__id), so a
+// rule for one version has to match the next one too.
+var versionFolder = regexp.MustCompile(`([\\/])(?:app-\d+(?:\.\d+)+(?:-[^\\/]+)?|([^\\/_]+_)\d+(?:\.\d+){3}(_[^\\/]+))([\\/])`)
+
+// programPath is a program or folder path in the form rules compare.
+func programPath(path string) string {
+	p := strings.TrimRight(strings.ToLower(filepath.Clean(path)), `\/`)
+	if !strings.Contains(p, "app-") && !strings.Contains(p, "_") {
+		return p // most programs
+	}
+	return strings.TrimRight(versionFolder.ReplaceAllString(p+`\`, "$1$2*$3$4"), `\/`)
 }
 
 // Matches reports whether app is one of the selected programs.
 func (r *Rules) Matches(app App) bool {
-	path := strings.ToLower(filepath.Clean(app.Path))
+	path := programPath(app.Path)
 	for _, a := range r.Apps {
 		v := strings.ToLower(a.Value)
 		switch a.Kind {
@@ -202,11 +222,11 @@ func (r *Rules) Matches(app App) bool {
 				return true
 			}
 		case "exe":
-			if app.Path != "" && path == strings.ToLower(filepath.Clean(a.Value)) {
+			if app.Path != "" && path == programPath(a.Value) {
 				return true
 			}
 		case "folder":
-			dir := strings.TrimRight(strings.ToLower(filepath.Clean(a.Value)), `\/`)
+			dir := programPath(a.Value)
 			if app.Path != "" && len(path) > len(dir) && strings.HasPrefix(path, dir) && strings.ContainsRune(`\/`, rune(path[len(dir)])) {
 				return true
 			}
@@ -215,9 +235,21 @@ func (r *Rules) Matches(app App) bool {
 	return false
 }
 
+func (r *Rules) self(app App) bool {
+	if r.SelfPID != 0 && app.PID == r.SelfPID {
+		return true
+	}
+	for _, p := range r.SelfPaths {
+		if app.Path != "" && strings.EqualFold(filepath.Clean(p), filepath.Clean(app.Path)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Decide picks the route. known is false when the owner could not be found.
 func (r *Rules) Decide(app App, known bool, dst netip.Addr, learned *DomainSet) Route {
-	if known && r.SelfPID != 0 && app.PID == r.SelfPID {
+	if known && r.self(app) {
 		return RouteDirect
 	}
 	if r.IranDomains && learned.Contains(dst) {
@@ -225,6 +257,11 @@ func (r *Rules) Decide(app App, known bool, dst netip.Addr, learned *DomainSet) 
 	}
 	if r.Iran.Contains(dst) {
 		return RouteDirect
+	}
+	if r.Reach != nil {
+		if reach := r.Reach(); reach != nil && !reach.Contains(dst) {
+			return RouteDirect
+		}
 	}
 	switch r.Mode {
 	case store.SplitInclude:

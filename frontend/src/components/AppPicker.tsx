@@ -2,7 +2,7 @@ import { AppWindow, FolderOpen, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { AppInfo, AppRule } from "../api/types";
 import { call, inWails } from "../api/transport";
-import { t } from "../i18n";
+import { isolate, t } from "../i18n";
 import { act } from "../store";
 import { Modal, Segmented, Spinner } from "./ui";
 
@@ -122,13 +122,13 @@ export function AppPicker({
           </div>
         ) : (
           list.map((a) => {
-            const rule: AppRule = { kind: "exe", value: a.path, label: a.name };
+            const rule: AppRule = { kind: a.kind ?? "exe", value: a.path, label: a.name };
             const has = chosen.has(ruleKey(rule));
             return (
               <div key={a.path} className="item compact">
                 <AppIcon icon={a.icon} />
                 <div className="grow">
-                  <div className="title ellipsis">{a.name}</div>
+                  <div className="title ellipsis">{isolate(a.name)}</div>
                   <div className="meta ltr ellipsis">{a.path}</div>
                 </div>
                 <button

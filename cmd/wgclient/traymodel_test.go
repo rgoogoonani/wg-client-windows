@@ -45,6 +45,14 @@ func TestTrayView(t *testing.T) {
 	if v := s.view(); v.Icon != "err" || v.Active {
 		t.Fatalf("error: %+v", v)
 	}
+	s.apply("status", raw(map[string]any{"state": "error", "blocked": true}))
+	if v := s.view(); !v.Blocked || v.Status != "Connection failed · Internet closed (kill switch)" || v.Labels["unblock"] == "" {
+		t.Fatalf("blocked: %+v", v)
+	}
+	s.apply("status", raw(map[string]any{"state": "reconnecting", "blocked": true}))
+	if v := s.view(); v.Blocked || !v.Active {
+		t.Fatalf("reconnecting: %+v", v)
+	}
 	long := strings.Repeat("x", 300)
 	s.apply("status", raw(map[string]string{"state": "connected", "profileId": "a", "profileName": long}))
 	if v := s.view(); len([]rune(v.Tooltip)) > 121 {
@@ -60,6 +68,14 @@ func TestTrayNotification(t *testing.T) {
 	}
 	_, body = s.notification(raw(map[string]any{"kind": "failover", "data": map[string]string{"from": "a", "to": "b"}}), func(id string) string { return map[string]string{"b": "Turkey"}[id] })
 	if body != "کانفیگ قبلی کار نکرد؛ به «Turkey» وصل شدید" {
+		t.Fatalf("%q", body)
+	}
+	_, body = s.notification(raw(map[string]any{"kind": "disconnected", "data": map[string]any{"profile": "X", "blocked": true}}), nil)
+	if body != "اتصال «X» قطع شد و کیل‌سوییچ اینترنت را بسته است" {
+		t.Fatalf("%q", body)
+	}
+	_, body = s.notification(raw(map[string]any{"kind": "update", "data": map[string]any{"version": "1.0.2"}}), nil)
+	if body != "نسخه ۱.۰.۲ آماده است" {
 		t.Fatalf("%q", body)
 	}
 	s.lang = "en"

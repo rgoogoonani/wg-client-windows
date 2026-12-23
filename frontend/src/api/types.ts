@@ -31,7 +31,15 @@ export interface Status {
   latencyMs?: number;
   split: boolean;
   killSwitch: boolean;
+  /** The kill switch keeps the internet closed because the VPN is down. */
+  blocked?: boolean;
   detail?: string;
+}
+
+/** What smart connect is doing; empty when it is not running. */
+export interface SmartState {
+  state?: "testing" | "connecting";
+  profileId?: string;
 }
 
 export interface Quota {
@@ -277,6 +285,8 @@ export interface LogLine {
 export interface AppInfo {
   name: string;
   path: string;
+  /** "folder" for games of a launcher, else one program. */
+  kind?: "folder";
   icon?: string;
   running: boolean;
   source: string;

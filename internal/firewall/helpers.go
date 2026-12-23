@@ -54,6 +54,14 @@ func createWtFwpmDisplayData0(name, description string) (*wtFwpmDisplayData0, er
 	}, nil
 }
 
+// onHeap copies v to the heap. Filter conditions hold the addresses of their
+// values as plain numbers: the Go runtime does not correct those when it
+// moves a goroutine's stack, so the values must not live there. The caller
+// keeps the pointer alive until the filters are added.
+//
+//go:noinline
+func onHeap[T any](v T) *T { return &v }
+
 func filterWeight(weight uint8) wtFwpValue0 {
 	return wtFwpValue0{
 		_type: cFWP_UINT8,
@@ -121,6 +129,7 @@ func getCurrentProcessSecurityDescriptor() (*windows.SECURITY_DESCRIPTOR, error)
 		},
 	}}
 	dacl, err := windows.ACLFromEntries(access, nil)
+	runtime.KeepAlive(sid) // access has it only as a number
 	if err != nil {
 		return nil, wrapErr(err)
 	}

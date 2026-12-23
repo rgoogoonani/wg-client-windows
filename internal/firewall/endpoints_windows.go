@@ -16,7 +16,7 @@ import (
 // whichever process (or kernel driver, like OpenVPN's DCO) sends it.
 func permitEndpoint(session uintptr, baseObjects *baseObjects, weight uint8, ep netip.AddrPort) error {
 	addr := ep.Addr().Unmap()
-	var v6 wtFwpByteArray16
+	v6 := onHeap(wtFwpByteArray16{})
 	conditions := []wtFwpmFilterCondition0{
 		{
 			fieldKey:  cFWPM_CONDITION_IP_REMOTE_PORT,
@@ -34,7 +34,7 @@ func permitEndpoint(session uintptr, baseObjects *baseObjects, weight uint8, ep 
 		conditions[1].conditionValue = wtFwpConditionValue0{_type: cFWP_UINT32, value: uintptr(binary.BigEndian.Uint32(b[:]))}
 	} else {
 		v6.byteArray16 = addr.As16()
-		conditions[1].conditionValue = wtFwpConditionValue0{_type: cFWP_BYTE_ARRAY16_TYPE, value: uintptr(unsafe.Pointer(&v6))}
+		conditions[1].conditionValue = wtFwpConditionValue0{_type: cFWP_BYTE_ARRAY16_TYPE, value: uintptr(unsafe.Pointer(v6))}
 		layers = [2]windows.GUID{cFWPM_LAYER_ALE_AUTH_CONNECT_V6, cFWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6}
 	}
 	filter := wtFwpmFilter0{
@@ -61,7 +61,6 @@ func permitEndpoint(session uintptr, baseObjects *baseObjects, weight uint8, ep 
 			return wrapErr(err)
 		}
 	}
-	runtime.KeepAlive(&v6)
-	runtime.KeepAlive(conditions)
+	runtime.KeepAlive(v6)
 	return nil
 }

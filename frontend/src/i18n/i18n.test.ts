@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { en } from "./en";
 import { fa } from "./fa";
-import { digits, errorText, local, problemText, setLang, t } from "./index";
+import { digits, errorText, isolate, local, problemText, setLang, t, version } from "./index";
 
 afterEach(() => setLang("fa"));
 
@@ -28,9 +28,21 @@ describe("helpers", () => {
     expect(digits("12.5 ms")).toBe("12.5 ms");
   });
 
+  it("keeps the dots of versions", () => {
+    expect(version("1.0.2-beta.10")).toBe("۱.۰.۲-beta.۱۰");
+    setLang("en");
+    expect(version("1.0.2")).toBe("1.0.2");
+  });
+
   it("fills placeholders", () => {
     setLang("en");
     expect(t("settings.version", { v: "1.2.3" })).toContain("1.2.3");
+  });
+
+  it("keeps the direction of names", () => {
+    expect(isolate("7-Zip")).toBe("\u20687-Zip\u2069");
+    expect(isolate("")).toBe("");
+    expect(t("configs.deleteConfirm", { name: "7-DE" })).toContain("\u20687-DE\u2069");
   });
 
   it("falls back for unknown error codes", () => {

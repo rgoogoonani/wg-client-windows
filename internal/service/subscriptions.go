@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,7 +51,7 @@ func newSubscriptionUpdater(c *Core) *subscriptionUpdater {
 	u := &subscriptionUpdater{
 		c:      c,
 		path:   filepath.Join(c.opts.DataDir, "subscriptions.json"),
-		client: &http.Client{Timeout: 30 * time.Second},
+		client: c.opts.HTTPClient,
 	}
 	if b, err := os.ReadFile(u.path); err == nil {
 		_ = json.Unmarshal(b, &u.subs)
@@ -204,27 +203,45 @@ func (u *subscriptionUpdater) add(ctx context.Context, link, name string) (map[s
 }
 
 // apply synchronises profiles of a subscription with a fresh result:
-// identical configs are kept (preserving their statistics), new ones are
-// added and vanished ones removed.
+// identical configs are kept, one that comes with new content under its old
+// name is updated (keeping usage, star and data limit), new ones are added
+// and vanished ones removed.
 func (u *subscriptionUpdater) apply(sub *Subscription, res importer.Result) int {
-	existing := map[string]string{} // config text -> profile id
+	existing := map[string]string{}  // config text -> profile id
+	delivered := map[string]string{} // name in the subscription -> profile id
 	for _, p := range u.c.Store.List() {
 		if p.SubscriptionID != sub.ID {
 			continue
 		}
 		if sec, err := u.c.Store.Secret(p.ID); err == nil {
 			existing[sec.Text] = p.ID
+			name := p.SubscriptionItem
+			if name == "" {
+				name = p.Name
+			}
+			delivered[name] = p.ID
 		}
 	}
 	keep := map[string]bool{}
-	added := 0
 	for _, it := range res.Items {
 		if id, ok := existing[it.Parsed.Text]; ok {
 			keep[id] = true
+		}
+	}
+	added := 0
+	for _, it := range res.Items {
+		if _, ok := existing[it.Parsed.Text]; ok {
 			continue
 		}
+		if id, ok := delivered[it.Name]; ok && !keep[id] {
+			if _, err := u.c.Store.UpdateConfig(id, it.Parsed, true); err == nil {
+				keep[id] = true
+				u.c.profileChanged(id, "the subscription renewed the config")
+				continue
+			}
+		}
 		p, err := u.c.Store.AddWith(it.Name, it.Parsed, func(p *store.Profile) {
-			p.SubscriptionID = sub.ID
+			p.SubscriptionID, p.SubscriptionItem = sub.ID, it.Name
 			p.Group = sub.Name
 		})
 		if err == nil {
@@ -245,22 +262,29 @@ func (u *subscriptionUpdater) apply(sub *Subscription, res importer.Result) int 
 	return added
 }
 
-func (u *subscriptionUpdater) refresh(ctx context.Context, id string) (map[string]any, error) {
+// find returns a copy of a subscription, or nil.
+func (u *subscriptionUpdater) find(id string) *Subscription {
 	u.mu.Lock()
-	var sub *Subscription
-	for i := range u.subs {
-		if u.subs[i].ID == id {
-			s := u.subs[i]
-			sub = &s
+	defer u.mu.Unlock()
+	for _, s := range u.subs {
+		if s.ID == id {
+			return &s
 		}
 	}
-	u.mu.Unlock()
+	return nil
+}
+
+func (u *subscriptionUpdater) refresh(ctx context.Context, id string) (map[string]any, error) {
+	sub := u.find(id)
 	if sub == nil {
 		return nil, store.ErrNotFound
 	}
 	res, err := u.fetch(ctx, sub.URL)
+	if u.find(id) == nil { // deleted meanwhile
+		return nil, store.ErrNotFound
+	}
 	if err == nil && len(res.Items) == 0 {
-		err = errors.New("the link did not contain any supported config")
+		err = rpcErr("empty", "the link did not contain any supported config")
 	}
 	added := 0
 	if err != nil {

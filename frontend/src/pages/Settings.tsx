@@ -3,9 +3,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { LogLine, Settings, Subscription, UpdateInfo } from "../api/types";
 import { call, inWails } from "../api/transport";
 import { Confirm, Glass, Segmented, Setting, Spinner, Toggle } from "../components/ui";
-import { digits, t } from "../i18n";
-import { ago } from "../lib/format";
-import { act, saveSettings, toast, useStore } from "../store";
+import { isolate, t, version } from "../i18n";
+import { ago, asciiDigits, parseIPs, parseNumber } from "../lib/format";
+import { act, saveSettings, setState, toast, useStore } from "../store";
 
 const RELEASES = "https://github.com/rgoogoonani/wg-client/releases";
 
@@ -50,25 +50,16 @@ function Startup() {
 function Dns({ s }: { s: Settings }) {
   const [text, setText] = useState((s.customDns ?? []).join(", "));
   const [err, setErr] = useState(false);
-  const parse = (v: string) =>
-    v
-      .split(/[\s,،]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-  const valid = (x: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(x) || /^[0-9a-f:]+:[0-9a-f:]*$/i.test(x);
   const commit = () => {
-    const list = parse(text);
-    if (list.some((x) => !valid(x))) {
-      setErr(true);
-      return;
-    }
-    setErr(false);
-    if (list.join(",") !== (s.customDns ?? []).join(",")) saveSettings({ customDns: list, useCustomDns: list.length > 0 && s.useCustomDns });
+    const list = parseIPs(text);
+    setErr(!list);
+    if (list) setText(list.join(", "));
+    if (list && list.join(",") !== (s.customDns ?? []).join(",")) saveSettings({ customDns: list, useCustomDns: list.length > 0 && s.useCustomDns });
   };
   return (
     <>
       <Setting label={t("settings.customDns")} hint={t("settings.customDnsHint")}>
-        <Toggle on={s.useCustomDns} label={t("settings.customDns")} onChange={(v) => saveSettings({ useCustomDns: v, customDns: parse(text) })} disabled={!parse(text).length && !s.useCustomDns && false} />
+        <Toggle on={s.useCustomDns} label={t("settings.customDns")} onChange={(v) => saveSettings({ useCustomDns: v })} />
       </Setting>
       {s.useCustomDns && (
         <div style={{ paddingBottom: 10 }}>
@@ -92,8 +83,8 @@ function Dns({ s }: { s: Settings }) {
 function Mtu({ s }: { s: Settings }) {
   const [v, setV] = useState(s.mtuOverride ? String(s.mtuOverride) : "");
   const commit = () => {
-    const n = parseInt(v, 10);
-    const next = Number.isFinite(n) && n >= 1280 && n <= 1500 ? n : 0;
+    const n = parseNumber(v);
+    const next = n >= 1280 && n <= 1500 ? n : 0;
     setV(next ? String(next) : "");
     if (next !== (s.mtuOverride ?? 0)) saveSettings({ mtuOverride: next });
   };
@@ -105,7 +96,7 @@ function Mtu({ s }: { s: Settings }) {
         inputMode="numeric"
         placeholder={t("settings.auto")}
         value={v}
-        onChange={(e) => setV(e.target.value.replace(/[^0-9]/g, ""))}
+        onChange={(e) => setV(asciiDigits(e.target.value).replace(/[^0-9]/g, ""))}
         onBlur={commit}
         onKeyDown={(e) => e.key === "Enter" && commit()}
       />
@@ -115,12 +106,12 @@ function Mtu({ s }: { s: Settings }) {
 
 function Updates({ s }: { s: Settings }) {
   const [busy, setBusy] = useState(false);
-  const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const info = useStore((st) => st.update);
   const check = async () => {
     setBusy(true);
-    const r = await act<UpdateInfo>("ui.checkUpdate");
+    const update = await act<UpdateInfo>("ui.checkUpdate");
     setBusy(false);
-    if (r) setInfo(r);
+    if (update) setState({ update });
   };
   return (
     <Section title={t("settings.updates")}>
@@ -136,7 +127,7 @@ function Updates({ s }: { s: Settings }) {
         {info?.newer && (
           <>
             <span className="small" style={{ fontWeight: 600 }}>
-              {t("settings.updateAvailable", { v: digits(info.latest) })}
+              {t("settings.updateAvailable", { v: version(info.latest) })}
             </span>
             <button className="btn sm primary" onClick={() => openURL(info.asset || info.url)}>
               <Download size={14} />
@@ -180,7 +171,7 @@ function Subscriptions() {
                 <Link2 size={16} />
               </span>
               <div className="grow">
-                <div className="title ellipsis">{s.name || s.url}</div>
+                <div className="title ellipsis">{isolate(s.name || s.url)}</div>
                 <div className="meta">
                   <span>{t("settings.subCount", { n: s.count })}</span>
                   <span>{t("settings.subUpdated", { time: ago(s.lastUpdate) })}</span>
@@ -343,7 +334,7 @@ export default function SettingsPage() {
         <div className="row" style={{ flexWrap: "wrap" }}>
           <div className="grow" style={{ flex: 1 }}>
             <div style={{ fontWeight: 700 }}>{t("app.name")}</div>
-            <div className="muted small num">{t("settings.version", { v: digits(String(info.version ?? "dev")) })}</div>
+            <div className="muted small num">{t("settings.version", { v: version(String(info.version ?? "dev")) })}</div>
           </div>
           <button className="btn sm ghost" onClick={() => openURL(RELEASES)}>
             <ExternalLink size={14} />

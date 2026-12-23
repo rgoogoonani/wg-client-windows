@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PingResult } from "./api/types";
+import { fa } from "./i18n/fa";
 import { DIRECT, getState, normalizeGames, onEvent, setState } from "./store";
 
 const ok = (ms: number): PingResult => ({
@@ -53,6 +54,42 @@ describe("region finder events", () => {
     ];
     onEvent({ type: "gameregions", data: { state: "done", ranking } });
     expect(getState().regionTest).toMatchObject({ running: false, items: ranking });
+  });
+
+  it("stops when cancelled and translates errors", () => {
+    onEvent({ type: "gameregions", data: { state: "start", gameId: "cs2" } });
+    onEvent({ type: "gameregions", data: { state: "cancelled" } });
+    expect(getState().regionTest.running).toBe(false);
+    onEvent({ type: "gameregions", data: { state: "start", gameId: "cs2" } });
+    onEvent({ type: "gameregions", data: { state: "done", errorCode: "connect_required", error: "raw" } });
+    expect(getState().regionTest).toMatchObject({ running: false, error: fa["err.connect_required"] });
+  });
+});
+
+describe("smart connect", () => {
+  it("ends however it turns out", () => {
+    for (const end of [{ state: "done", profileId: "a" }, { state: "cancelled" }, { state: "failed", errorCode: "no_working_profile", error: "raw" }]) {
+      onEvent({ type: "smart", data: { state: "testing", count: 1 } });
+      expect(getState().smart.state).toBe("testing");
+      onEvent({ type: "smart", data: { state: "connecting", profileId: "a" } });
+      expect(getState().smart).toEqual({ state: "connecting", profileId: "a" });
+      onEvent({ type: "smart", data: end });
+      expect(getState().smart).toEqual({});
+    }
+    expect(getState().toasts.at(-1)?.text).toBe(fa["err.no_working_profile"]);
+  });
+});
+
+describe("updates and quota", () => {
+  it("remembers a new version and says so", () => {
+    onEvent({ type: "update", data: { current: "1.0.0", latest: "1.0.1", newer: true, url: "u" } });
+    expect(getState().update?.newer).toBe(true);
+    expect(getState().toasts.at(-1)?.text).toContain("۱.۰.۱");
+  });
+
+  it("shows quota notices in the window", () => {
+    onEvent({ type: "notify", data: { kind: "quota100", data: { profile: "Germany" } } });
+    expect(getState().toasts.at(-1)?.text).toBe("حجم «\u2068Germany\u2069» تمام شد.");
   });
 });
 

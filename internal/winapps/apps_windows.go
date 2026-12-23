@@ -15,12 +15,38 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-// List returns running programs and Start menu shortcuts, merged.
+// List returns installed games, running programs and Start menu shortcuts,
+// merged.
 func List() []App {
 	self, _ := os.Executable()
-	return merge(Running(), StartMenu(), self)
+	pd := os.Getenv("ProgramData")
+	riot := riotGames(pd)
+	games := append(append(steamGames(steamDir()), epicGames(pd)...), riot...)
+	return merge(games, Running(), startMenu(len(riot) > 0), self)
+}
+
+func steamDir() string {
+	for _, k := range []struct {
+		root      registry.Key
+		key, name string
+	}{
+		{registry.CURRENT_USER, `Software\Valve\Steam`, "SteamPath"},
+		{registry.LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Valve\Steam`, "InstallPath"},
+	} {
+		h, err := registry.OpenKey(k.root, k.key, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		dir, _, err := h.GetStringValue(k.name)
+		h.Close()
+		if err == nil && dir != "" {
+			return filepath.Clean(dir)
+		}
+	}
+	return ""
 }
 
 // Running lists the executables of running processes this user can query.
@@ -62,9 +88,9 @@ func processPath(pid uint32) (string, bool) {
 	return windows.UTF16ToString(buf[:n]), true
 }
 
-// StartMenu lists programs behind the shortcuts of all users' and this
-// user's Start menu.
-func StartMenu() []App {
+// startMenu lists programs behind the shortcuts of all users' and this
+// user's Start menu. noRiot leaves out shortcuts that open Riot's client.
+func startMenu(noRiot bool) []App {
 	var roots []string
 	if pd := os.Getenv("ProgramData"); pd != "" {
 		roots = append(roots, filepath.Join(pd, `Microsoft\Windows\Start Menu\Programs`))
@@ -83,17 +109,18 @@ func StartMenu() []App {
 				return nil
 			}
 			l, err := ParseLink(b)
-			if err != nil || !strings.EqualFold(filepath.Ext(l.Target), ".exe") {
+			if err != nil || noRiot && opensRiotGame(l) {
 				return nil
 			}
-			if _, err := os.Stat(l.Target); err != nil {
+			target := shortcutTarget(l)
+			if !strings.EqualFold(filepath.Ext(target), ".exe") || !isFile(target) {
 				return nil
 			}
 			name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
 			if strings.Contains(strings.ToLower(name), "uninstall") {
 				return nil
 			}
-			out = append(out, App{Name: name, Path: l.Target, Source: "start"})
+			out = append(out, App{Name: name, Path: target, Source: "start"})
 			return nil
 		})
 	}

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,13 +65,31 @@ func fakeOpenVPN(scenario string) int {
 	defer c.Close()
 	r := bufio.NewReader(c)
 	send := func(s string) { fmt.Fprintf(c, "%s\r\n", s) }
+	// On Windows, OpenVPN loses commands that arrive while it handles
+	// another one, and its own messages when a command arrives that it does
+	// not wait for. This one stops then.
+	undisturbed := func() {
+		_ = c.SetReadDeadline(time.Now().Add(15 * time.Millisecond))
+		if early, _ := r.Peek(1); len(early) > 0 {
+			line, _ := r.ReadString('\n')
+			fmt.Printf("a command came too early: %q\n", line)
+			os.Exit(4)
+		}
+		_ = c.SetReadDeadline(time.Time{})
+	}
+	read := func() (string, error) {
+		line, err := r.ReadString('\n')
+		if err == nil {
+			undisturbed()
+		}
+		return strings.TrimRight(line, "\r\n"), err
+	}
 	expect := func(prefix string) string {
 		for {
-			line, err := r.ReadString('\n')
+			line, err := read()
 			if err != nil {
 				os.Exit(3)
 			}
-			line = strings.TrimRight(line, "\r\n")
 			if strings.HasPrefix(line, prefix) {
 				send("SUCCESS: " + line)
 				return line
@@ -81,6 +100,7 @@ func fakeOpenVPN(scenario string) int {
 	send(">INFO:OpenVPN Management Interface Version 5 -- type 'help' for more info")
 	send(">HOLD:Waiting for hold release:0")
 	expect("hold release")
+	undisturbed()
 	if scenario == "tls" {
 		fmt.Println("TLS Error: TLS key negotiation failed to occur within 60 seconds (check your network connectivity)")
 		fmt.Println("TLS Error: TLS handshake failed")
@@ -98,12 +118,27 @@ func fakeOpenVPN(scenario string) int {
 		time.Sleep(200 * time.Millisecond)
 		return 1
 	}
+	if scenario == "oldserver" && !strings.Contains(string(data), "AES-256-CBC") {
+		send(">LOG:1700000000,N,OPTIONS ERROR: failed to negotiate cipher with server.  Add the server's cipher ('AES-256-CBC') to --data-ciphers (currently 'AES-256-GCM:AES-128-GCM'), e.g.--data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC if you want to connect to this server.")
+		expect("signal SIGTERM")
+		return 0
+	}
+	remote := func() {
+		send(">REMOTE:vpn.example.com,1194,UDP")
+		line := expect("remote ")
+		if f, err := os.OpenFile(os.Getenv("WGC_FAKE_OUT")+".remotes", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintln(f, line)
+			f.Close()
+		}
+	}
+	remote()
 	send(">STATE:1700000000,CONNECTING,,,,,,")
+	send(">LOG:1700000000,,PUSH: Received control message: 'PUSH_REPLY,redirect-gateway def1,dhcp-option DNS 10.8.0.1,push-continuation 2'")
+	send(">LOG:1700000000,,PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 10.8.0.53,dhcp-option DOMAIN example.com,push-continuation 1'")
 	upEnv := func(remote string) {
 		send(">UPDOWN:UP")
 		for _, kv := range []string{"dev=WG Client OpenVPN", "dev_idx=17", "ifconfig_local=10.8.0.6",
-			"ifconfig_netmask=255.255.255.0", "redirect_gateway=1", "foreign_option_10=dhcp-option DNS 10.8.0.53",
-			"foreign_option_2=dhcp-option DNS 10.8.0.1", "foreign_option_3=dhcp-option DOMAIN example.com", "remote_1=" + remote} {
+			"ifconfig_netmask=255.255.255.0", "redirect_gateway=1", "remote_1=" + remote} {
 			send(">UPDOWN:ENV," + kv)
 		}
 		send(">UPDOWN:ENV,END")
@@ -111,15 +146,12 @@ func fakeOpenVPN(scenario string) int {
 	upEnv("203.0.113.10")
 	send(">STATE:1700000001,CONNECTED,SUCCESS,10.8.0.6,203.0.113.10,1194,,")
 	send(">BYTECOUNT:1500,700")
-	// The driver may release the first hold twice; only a hold after a
-	// restart reconnects.
 	held := false
 	for {
-		line, err := r.ReadString('\n')
+		line, err := read()
 		if err != nil {
 			return 0
 		}
-		line = strings.TrimRight(line, "\r\n")
 		switch line {
 		case "signal SIGUSR1":
 			send("SUCCESS: signal SIGUSR1 thrown")
@@ -132,9 +164,12 @@ func fakeOpenVPN(scenario string) int {
 		case "hold release":
 			send("SUCCESS: hold release succeeded")
 			if !held {
-				continue
+				fmt.Println("released without a hold")
+				return 5
 			}
 			held = false
+			undisturbed()
+			remote()
 			upEnv("203.0.113.11")
 			send(">STATE:1700000003,CONNECTED,SUCCESS,10.8.0.6,203.0.113.11,443,,")
 			send(">BYTECOUNT:2500,900")
@@ -180,6 +215,15 @@ type recorder struct {
 	closed int
 	fail   bool
 	lines  []string
+	server []netip.AddrPort
+	// early: the connection counted as up before Up was done.
+	early bool
+}
+
+func (r *recorder) Server(ep netip.AddrPort) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.server = append(r.server, ep)
 }
 
 func (r *recorder) Lines() []string { return r.lines }
@@ -188,6 +232,7 @@ func (r *recorder) Up(c *Conn, info UpInfo) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ups = append(r.ups, info)
+	r.early = r.early || c.Snapshot().Up
 	if r.fail {
 		return errors.New("firewall broke")
 	}
@@ -227,6 +272,12 @@ func fakeDriverRec(t *testing.T, scenario string) (*Driver, string, *recorder) {
 		Configure: func(cmd *exec.Cmd) {
 			cmd.Env = append(os.Environ(), "WGC_FAKE_OPENVPN="+scenario, "WGC_FAKE_OUT="+out)
 		},
+		Lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			if host != "vpn.example.com" {
+				return nil, fmt.Errorf("unexpected lookup of %q", host)
+			}
+			return []netip.Addr{netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("203.0.113.11")}, nil
+		},
 	}
 	return d, out, rec
 }
@@ -252,7 +303,7 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 	c := conn.(*Conn)
 	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
 	snap := conn.Snapshot()
-	if snap.Rx != 1500 || snap.Tx != 700 || snap.LocalIP != "10.8.0.6" || snap.Reconnecting {
+	if snap.Rx != 1500 || snap.Tx != 700 || snap.LocalIP != "10.8.0.6" || !snap.SelfHealing {
 		t.Fatalf("snapshot = %+v", snap)
 	}
 	if got := c.TunnelAddr().String(); got != "10.8.0.6" {
@@ -267,6 +318,14 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 		DNS:    []netip.Addr{netip.MustParseAddr("10.8.0.1"), netip.MustParseAddr("10.8.0.53")},
 		Remote: netip.MustParseAddrPort("203.0.113.10:1194"),
 	}
+	rec.mu.Lock()
+	if rec.early {
+		t.Error("connected before the network was set up")
+	}
+	if !slices.Equal(rec.server, []netip.AddrPort{want.Remote}) {
+		t.Errorf("servers announced to the platform: %v", rec.server)
+	}
+	rec.mu.Unlock()
 	if !reflect.DeepEqual(ups[0], want) {
 		t.Fatalf("up info\n%+v\nwant\n%+v", ups[0], want)
 	}
@@ -305,6 +364,12 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 	waitFor(t, "second up", func() bool { ups, _ := rec.state(); return len(ups) == 2 })
 	if ups, _ := rec.state(); ups[1].Remote != netip.MustParseAddrPort("203.0.113.11:443") {
 		t.Fatalf("remote after reconnect = %v", ups[1].Remote)
+	}
+
+	// The address that worked is tried first again.
+	remotes, _ := os.ReadFile(out + ".remotes")
+	if string(remotes) != "remote MOD 203.0.113.10 1194\nremote MOD 203.0.113.10 1194\n" {
+		t.Errorf("addresses chosen:\n%s", remotes)
 	}
 
 	start := time.Now()
@@ -358,17 +423,49 @@ func TestPlatformClosedWhenStartFails(t *testing.T) {
 	}
 }
 
-func TestNaturalOrderAndUpInfo(t *testing.T) {
+func TestUpInfo(t *testing.T) {
 	u := parseUpInfo(map[string]string{
-		"dns_server_0_address_1": "1.1.1.1", "dns_server_0_address_2": "2606:4700:4700::1111",
 		"route_redirect_gateway_ipv4": "2", "route_redirect_gateway_ipv6": "1", "ifconfig_ipv6_local": "fd00::2",
 		"dev_idx": "x",
 	})
-	if !u.RedirectGateway || !u.RedirectIPv6 || u.DevIndex != 0 || len(u.DNS) != 2 || u.LocalIPv6.String() != "fd00::2" {
+	if !u.RedirectGateway || !u.RedirectIPv6 || u.DevIndex != 0 || u.LocalIPv6.String() != "fd00::2" {
 		t.Fatalf("%+v", u)
 	}
-	if !naturalLess("foreign_option_2", "foreign_option_10") || naturalLess("b", "a") || !naturalLess("a", "ab") {
-		t.Fatal("natural order")
+}
+
+// Old servers need ciphers that OpenVPN no longer offers by itself: the
+// connection starts again with them, and the next one starts right.
+func TestOldServerCipher(t *testing.T) {
+	d, out, rec := fakeDriverRec(t, "oldserver")
+	req := newRequest(t, sampleProfile, store.Secret{Username: "u", Password: "p"})
+	conn, err := d.Connect(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "connected", func() bool { return conn.Snapshot().Up })
+	seen, _ := os.ReadFile(out)
+	if !strings.Contains(string(seen), "\ndata-ciphers AES-256-GCM:AES-128-GCM:?CHACHA20-POLY1305:?AES-256-CBC\n") ||
+		!strings.Contains(string(seen), "\ndata-ciphers-fallback AES-256-CBC\n") {
+		t.Errorf("started again with:\n%s", seen)
+	}
+	if err := conn.Close(); err != nil || conn.Err() != nil {
+		t.Fatal(err, conn.Err())
+	}
+	if _, closed := rec.state(); closed != 1 {
+		t.Errorf("platform closed %d times", closed)
+	}
+	if left, _ := os.ReadDir(d.WorkDir); len(left) != 0 {
+		t.Errorf("config files left: %v", left)
+	}
+
+	conn, err = d.Connect(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitFor(t, "connected again", func() bool { return conn.Snapshot().Up })
+	if len(conn.(*Conn).tried) != 0 {
+		t.Error("the second connection did not start with the server's cipher")
 	}
 }
 
@@ -492,8 +589,8 @@ func TestProbeProfileDropsNetworkSettings(t *testing.T) {
 		"<ca>\nredirect-gateway inside a block stays\n</ca>\n<tls-crypt>\ndns x\n</tls-crypt>\nverb 3\n"
 	want := "client\r\ndev tun\nremote a.example 1194\n" +
 		"<ca>\nredirect-gateway inside a block stays\n</ca>\n<tls-crypt>\ndns x\n</tls-crypt>\nverb 3\n"
-	if got := probeProfile(in); got != want {
-		t.Fatalf("probeProfile:\n%q\nwant\n%q", got, want)
+	if got := profileText(in, true); got != want {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
 	}
 }
 

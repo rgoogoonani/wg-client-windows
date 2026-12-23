@@ -40,6 +40,15 @@ func defaultGateway() (netip.Addr, error) {
 	return netip.Addr{}, errors.New("no default gateway")
 }
 
+// networkAvailable reports whether the computer has a network. Tests and
+// the development service assume it.
+func networkAvailable() bool { return true }
+
+func physicalNetwork() string {
+	gw, _ := defaultGateway()
+	return gw.String()
+}
+
 // bypassProber measures over the normal network (the development driver
 // does not route the system through the tunnel).
 func bypassProber() gameping.Prober { return gameping.DirectProber{} }

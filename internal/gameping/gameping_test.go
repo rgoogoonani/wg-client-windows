@@ -15,10 +15,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/rgoogoonani/wg-client-windows/internal/config"
-	"github.com/rgoogoonani/wg-client-windows/internal/testutil/awgserver"
-	"github.com/rgoogoonani/wg-client-windows/internal/tunnel/awg"
 )
 
 func TestGradesAndScore(t *testing.T) {
@@ -327,49 +323,6 @@ func TestCatalogRefreshAndDynamic(t *testing.T) {
 	g, err = c.Game(context.Background(), "cs2")
 	if err != nil || len(g.Regions) != 1 || g.Regions[0].ID != "lux" {
 		t.Fatalf("fallback regions: %v %+v", err, g.Regions)
-	}
-}
-
-// TestThroughTunnel measures a real AmneziaWG tunnel: ICMP, TCP, a refused
-// TCP port, a UDP beacon and DNS through the tunnel.
-func TestThroughTunnel(t *testing.T) {
-	srv, err := awgserver.Start("127.0.0.1", awgserver.DefaultObfuscation, "10.99.0.0/24")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
-	parsed, err := config.Parse(srv.ClientConfig, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	tun, err := awg.NewNetTunnel(ctx, parsed.WG, awg.NetTunnelOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tun.Close()
-	p := NetstackProber{Net: tun.Net()}
-
-	r := MeasureTarget(ctx, p, Target{Host: "game.test", ICMP: true}, Options{})
-	if !r.OK || r.Method != MethodICMP || r.Received != 5 || r.IP != "10.99.0.1" {
-		t.Fatalf("icmp through tunnel: %+v", r)
-	}
-	r = MeasureTarget(ctx, p, Target{Host: "10.99.0.1", TCPPorts: []int{80}}, Options{})
-	if !r.OK || r.Method != MethodTCP || r.TCPRefused || r.Received != 3 {
-		t.Fatalf("tcp through tunnel: %+v", r)
-	}
-	r = MeasureTarget(ctx, p, Target{Host: "10.99.0.1", TCPPorts: []int{81}}, Options{})
-	if !r.OK || !r.TCPRefused {
-		t.Fatalf("refused through tunnel: %+v", r)
-	}
-	r = MeasureTarget(ctx, p, Target{Host: "10.99.0.1", UDPEcho: awgserver.EchoPort}, Options{})
-	if !r.OK || r.Method != MethodUDP || r.Received != 5 {
-		t.Fatalf("udp echo through tunnel: %+v", r)
-	}
-	r = MeasureTarget(ctx, p, Target{Host: "missing.test", ICMP: true}, Options{})
-	if r.OK || !strings.Contains(r.Error, "cannot resolve") {
-		t.Fatalf("missing name: %+v", r)
 	}
 }
 

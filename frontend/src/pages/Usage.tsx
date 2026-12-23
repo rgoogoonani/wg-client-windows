@@ -4,7 +4,7 @@ import type { AppUsage, UsagePoint, UsageSummary } from "../api/types";
 import { Legend, StackedColumns } from "../components/Chart";
 import { Confirm, Glass, Segmented, Spinner } from "../components/ui";
 import { call } from "../api/transport";
-import { lang, t, type MessageKey } from "../i18n";
+import { isolate, lang, type MessageKey, t } from "../i18n";
 import { axisUnit, bytes, bytesParts, tick, timeLabel } from "../lib/format";
 import { act, useStore } from "../store";
 
@@ -54,18 +54,18 @@ function SummaryTile({ label, rx, tx }: { label: string; rx: number; tx: number 
   );
 }
 
-function Bars({ rows }: { rows: { key: string; label: string; rx: number; tx: number }[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.rx + r.tx));
+function Bars({ rows }: { rows: { key: string; label: string; total: number; detail?: string }[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.total));
   return (
     <div>
       {rows.map((r) => (
-        <div key={r.key} className="bar-row" title={`${t("home.download")}: ${bytes(r.rx)} · ${t("home.upload")}: ${bytes(r.tx)}`}>
+        <div key={r.key} className="bar-row" title={r.detail ?? r.label}>
           <span className="ellipsis">{r.label}</span>
           <div className="bar-track">
-            <div className="bar-fill" style={{ width: `${Math.max(0.5, ((r.rx + r.tx) / max) * 100)}%` }} />
+            <div className="bar-fill" style={{ width: `${Math.max(0.5, (r.total / max) * 100)}%` }} />
           </div>
           <span className="num small" style={{ minWidth: 80, textAlign: "end" }}>
-            {bytes(r.rx + r.tx)}
+            {bytes(r.total)}
           </span>
         </div>
       ))}
@@ -125,9 +125,9 @@ export default function UsagePage() {
   const { div, unit } = axisUnit(Math.max(1, ...(points ?? []).map((p) => p.rx + p.tx)), "bytes");
   const scaled = series.map((s) => ({ ...s, values: s.values.map((v) => (v ?? 0) / div) }));
   const perConfig = profiles
-    .map((p) => ({ key: p.id, label: p.name, rx: p.month, tx: 0 }))
-    .filter((r) => r.rx > 0)
-    .sort((a, b) => b.rx - a.rx);
+    .map((p) => ({ key: p.id, label: isolate(p.name), total: p.month }))
+    .filter((r) => r.total > 0)
+    .sort((a, b) => b.total - a.total);
 
   return (
     <div className="page">
@@ -140,7 +140,7 @@ export default function UsagePage() {
           <option value="">{t("usage.allConfigs")}</option>
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name}
+              {isolate(p.name)}
             </option>
           ))}
         </select>
@@ -235,7 +235,7 @@ export default function UsagePage() {
             {t("usage.perApp")} · {t("usage.days", { n: 30 })}
           </h3>
           {apps.length ? (
-            <Bars rows={apps.slice(0, 12).map((a) => ({ key: a.app, label: a.app.replace(/\.exe$/i, ""), rx: a.rx, tx: a.tx }))} />
+            <Bars rows={apps.slice(0, 12).map((a) => ({ key: a.app, label: a.app.replace(/\.exe$/i, ""), total: a.rx + a.tx, detail: `${t("home.download")}: ${bytes(a.rx)} · ${t("home.upload")}: ${bytes(a.tx)}` }))} />
           ) : (
             <div className="muted small">{t("usage.noApps")}</div>
           )}

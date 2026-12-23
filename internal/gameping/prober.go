@@ -166,17 +166,16 @@ type DirectProber struct {
 	// Control is applied to TCP sockets (for example to bind them to the
 	// physical interface).
 	Control func(network, address string, c syscall.RawConn) error
-	// Resolver overrides the system resolver.
-	Resolver *net.Resolver
+	// Lookup, when set, finds names instead of the system resolver.
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
-// Resolve uses the system resolver.
+// Resolve finds the addresses of a name.
 func (p DirectProber) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	r := p.Resolver
-	if r == nil {
-		r = net.DefaultResolver
+	if p.Lookup != nil {
+		return p.Lookup(ctx, host)
 	}
-	return r.LookupNetIP(ctx, "ip", host)
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
 // Ping sends one echo request with the OS (see icmp_*.go).
@@ -257,8 +256,8 @@ func (e *timeoutError) Timeout() bool { return true }
 
 // ProberFor returns a prober that measures through an established
 // connection: its private network stack, or the system stack with the
-// tunnel address as source (and sockets bound to the tunnel when the
-// connection offers SocketControl).
+// tunnel address as source (and sockets bound to the tunnel and names found
+// through it when the connection offers SocketControl and Lookup).
 // It returns nil when c offers neither.
 func ProberFor(c any) Prober {
 	if n, ok := c.(interface{ Net() *netstack.Net }); ok && n.Net() != nil {
@@ -271,6 +270,11 @@ func ProberFor(c any) Prober {
 			SocketControl() func(network, address string, c syscall.RawConn) error
 		}); ok {
 			p.Control = s.SocketControl()
+		}
+		if l, ok := c.(interface {
+			Lookup() func(ctx context.Context, host string) ([]netip.Addr, error)
+		}); ok {
+			p.Lookup = l.Lookup()
 		}
 		return p
 	}

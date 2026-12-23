@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/sys/unix"
 )
 
@@ -46,8 +48,11 @@ type Options struct {
 	Proto string
 	// Auth makes the server require User / Password.
 	Auth bool
-	// Push lists options pushed to clients.
+	// Push lists options pushed to clients. {gateway} in them stands for
+	// Server.Gateway.
 	Push []string
+	// Extra are more config lines for the server.
+	Extra []string
 }
 
 func run(t testing.TB, args ...string) {
@@ -110,9 +115,13 @@ func Start(t testing.TB, o Options) *Server {
 	run(t, "ip", "-n", s.ns, "link", "set", "lo", "up")
 
 	s.serveHTTP(t)
+	s.serveDNS(t)
 
 	dir := t.TempDir()
-	so := ServerOptions{Port: s.Port, Proto: o.Proto, Subnet: fmt.Sprintf("10.98.%d.0 255.255.255.0", octet), Push: o.Push}
+	so := ServerOptions{Port: s.Port, Proto: o.Proto, Subnet: fmt.Sprintf("10.98.%d.0 255.255.255.0", octet), Extra: o.Extra}
+	for _, p := range o.Push {
+		so.Push = append(so.Push, strings.ReplaceAll(p, "{gateway}", s.Gateway))
+	}
 	if o.Auth {
 		expected := filepath.Join(dir, "expected")
 		if err := os.WriteFile(expected, []byte(s.User+"\n"+s.Password+"\n"), 0o600); err != nil {
@@ -178,7 +187,7 @@ func Start(t testing.TB, o Options) *Server {
 // created from a thread that temporarily joins the namespace.
 func (s *Server) serveHTTP(t testing.TB) {
 	t.Helper()
-	ln, err := listenInNS(s.ns, "tcp4", "0.0.0.0:8080")
+	ln, err := inNS(s.ns, func() (net.Listener, error) { return net.Listen("tcp4", "0.0.0.0:8080") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,10 +202,49 @@ func (s *Server) serveHTTP(t testing.TB) {
 	t.Cleanup(func() { srv.Close() })
 }
 
-func listenInNS(ns, network, addr string) (net.Listener, error) {
+// InsideName is known only to the DNS server on Gateway:53 inside the VPN;
+// it is the gateway's address.
+const InsideName = "inside.test"
+
+func (s *Server) serveDNS(t testing.TB) {
+	t.Helper()
+	c, err := inNS(s.ns, func() (net.PacketConn, error) { return net.ListenPacket("udp4", "0.0.0.0:53") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := c.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var q dnsmessage.Message
+			if q.Unpack(buf[:n]) != nil || len(q.Questions) == 0 {
+				continue
+			}
+			q.Response, q.RecursionAvailable, q.Additionals = true, true, nil
+			if name := q.Questions[0].Name; name.String() != InsideName+"." {
+				q.RCode = dnsmessage.RCodeNameError
+			} else if q.Questions[0].Type == dnsmessage.TypeA {
+				q.Answers = []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: name, Class: dnsmessage.ClassINET, TTL: 1},
+					Body:   &dnsmessage.AResource{A: netip.MustParseAddr(s.Gateway).As4()},
+				}}
+			}
+			if b, err := q.Pack(); err == nil {
+				_, _ = c.WriteTo(b, from)
+			}
+		}
+	}()
+}
+
+// inNS opens a socket inside the namespace.
+func inNS[T any](ns string, open func() (T, error)) (T, error) {
 	type result struct {
-		ln  net.Listener
-		err error
+		sock T
+		err  error
 	}
 	ch := make(chan result, 1)
 	go func() {
@@ -205,28 +253,28 @@ func listenInNS(ns, network, addr string) (net.Listener, error) {
 		runtime.LockOSThread()
 		orig, err := os.Open("/proc/thread-self/ns/net")
 		if err != nil {
-			ch <- result{nil, err}
+			ch <- result{err: err}
 			return
 		}
 		defer orig.Close()
 		target, err := os.Open("/run/netns/" + ns)
 		if err != nil {
-			ch <- result{nil, err}
+			ch <- result{err: err}
 			return
 		}
 		defer target.Close()
 		if err := unix.Setns(int(target.Fd()), unix.CLONE_NEWNET); err != nil {
-			ch <- result{nil, err}
+			ch <- result{err: err}
 			return
 		}
-		ln, err := net.Listen(network, addr)
+		sock, err := open()
 		if unix.Setns(int(orig.Fd()), unix.CLONE_NEWNET) == nil {
 			runtime.UnlockOSThread()
 		}
-		ch <- result{ln, err}
+		ch <- result{sock, err}
 	}()
 	r := <-ch
-	return r.ln, r.err
+	return r.sock, r.err
 }
 
 // ClientConfig is a client profile for this server.

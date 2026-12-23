@@ -50,17 +50,17 @@ func devApps() []ui.AppInfo {
 	if os.Getenv("WGC_DEV_SAMPLE_APPS") == "1" {
 		var out []ui.AppInfo
 		for _, a := range []struct {
-			name, path string
-			running    bool
+			name, path, kind string
+			running          bool
 		}{
-			{"Discord", `C:\Users\me\AppData\Local\Discord\app-1.0.9200\Discord.exe`, true},
-			{"Steam", `C:\Program Files (x86)\Steam\steam.exe`, true},
-			{"Google Chrome", `C:\Program Files\Google\Chrome\Application\chrome.exe`, true},
-			{"Telegram", `C:\Users\me\AppData\Roaming\Telegram Desktop\Telegram.exe`, false},
-			{"VALORANT", `C:\Riot Games\VALORANT\live\VALORANT.exe`, false},
-			{"Counter-Strike 2", `C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe`, false},
+			{"Discord", `C:\Users\me\AppData\Local\Discord\app-1.0.9200\Discord.exe`, "", true},
+			{"Steam", `C:\Program Files (x86)\Steam\steam.exe`, "", true},
+			{"Google Chrome", `C:\Program Files\Google\Chrome\Application\chrome.exe`, "", true},
+			{"Telegram", `C:\Users\me\AppData\Roaming\Telegram Desktop\Telegram.exe`, "", false},
+			{"VALORANT", `C:\Riot Games\VALORANT\live`, "folder", false},
+			{"Counter-Strike 2", `C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive`, "folder", false},
 		} {
-			out = append(out, ui.AppInfo{Name: a.name, Path: a.path, Running: a.running, Source: "sample"})
+			out = append(out, ui.AppInfo{Name: a.name, Path: a.path, Kind: a.kind, Running: a.running, Source: "sample"})
 		}
 		return out
 	}

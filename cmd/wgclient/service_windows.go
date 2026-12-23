@@ -83,6 +83,7 @@ func (s *winService) Execute(args []string, req <-chan svc.ChangeRequest, status
 		DataDir:   dir,
 		Protector: store.DPAPIProtector{},
 		Driver:    driver,
+		Guard:     guard,
 		ProbeOVPN: func(ctx context.Context, req *tunnel.Request) (tunnel.Conn, error) {
 			c, err := ov.Probe(ctx, req)
 			if err != nil {
@@ -102,9 +103,9 @@ func (s *winService) Execute(args []string, req <-chan svc.ChangeRequest, status
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- ipc.Serve(ctx, ln, core, core.Bus) }()
 	core.Start()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPowerEvent}
+	go func() { served <- ipc.Serve(ctx, ln, core, core.Bus) }()
+	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 
 loop:
 	for {
@@ -115,13 +116,6 @@ loop:
 				status <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown:
 				break loop
-			case svc.PowerEvent:
-				// Re-resolve and rebind after waking from sleep.
-				if c.EventType == 0x12 /* PBT_APMRESUMEAUTOMATIC */ {
-					if conn, _ := core.Manager.ActiveConn(); conn != nil {
-						go conn.Refresh()
-					}
-				}
 			}
 		case err := <-served:
 			s.logError("named pipe server stopped: %v", err)

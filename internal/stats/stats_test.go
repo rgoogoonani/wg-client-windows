@@ -1,6 +1,10 @@
 package stats
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -151,5 +155,64 @@ func TestInvalidIDsIgnored(t *testing.T) {
 	r.Add("../../evil", Counter{Rx: 1})
 	if len(r.profiles) != 0 {
 		t.Fatal("invalid id accepted")
+	}
+}
+
+// Flushes from several places at once must not mix up the files, and a
+// deleted profile must not come back.
+func TestConcurrentFlushAndDelete(t *testing.T) {
+	dir := t.TempDir()
+	r, err := NewRecorder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				r.Add("a", Counter{Rx: 1})
+				r.Add("gone", Counter{Rx: 1})
+				if err := r.Flush(); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := r.Delete("gone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := NewRecorder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r2.TotalUsage("a").Rx; got != 200 {
+		t.Errorf("a = %d", got)
+	}
+	if got := r2.TotalUsage("gone").Rx; got != 0 {
+		t.Errorf("deleted profile came back with %d", got)
+	}
+}
+
+func TestDamagedFileIsKept(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.json"), []byte(`{"v":1,"tot`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewRecorder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Add("a", Counter{Rx: 1})
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "a.json.corrupt")); err != nil || !strings.HasPrefix(string(b), `{"v":1`) {
+		t.Fatalf("%q %v", b, err)
 	}
 }

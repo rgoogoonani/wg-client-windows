@@ -1,7 +1,7 @@
 import { BarChart3, Gamepad2, Home, Layers, Minus, Radar, Settings as Cog, Shapes, X, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { inWails, wails } from "../api/transport";
-import { t } from "../i18n";
+import { isolate, t } from "../i18n";
 import { act, go, importFiles, setState, useStore, type Page } from "../store";
 export function TitleBar() {
   return (
@@ -44,18 +44,20 @@ export const stateColor: Record<string, string> = {
 export function Sidebar() {
   const page = useStore((s) => s.page);
   const status = useStore((s) => s.status);
+  const update = useStore((s) => s.update?.newer);
   return (
     <nav className="glass sidebar" aria-label="main">
       {nav.map(({ page: p, icon: Icon, key }) => (
-        <button key={p} className={`nav-item ${page === p ? "active" : ""}`} onClick={() => go(p)} aria-current={page === p ? "page" : undefined}>
+        <button key={p} className={`nav-item ${page === p ? "active" : ""}`} onClick={() => go(p)} title={t(key)} aria-label={t(key)} aria-current={page === p ? "page" : undefined}>
           <Icon size={19} strokeWidth={1.9} />
           <span>{t(key)}</span>
+          {p === "settings" && update && <i className="badge" />}
         </button>
       ))}
       <div className="grow" />
-      <div className="side-status">
+      <div className="side-status" title={t(`state.${status.state}`)}>
         <i className="dot" style={{ background: stateColor[status.state] }} />
-        <span className="ellipsis">{status.state === "connected" && status.profileName ? status.profileName : t(`state.${status.state}`)}</span>
+        <span className="ellipsis">{status.state === "connected" && status.profileName ? isolate(status.profileName) : t(`state.${status.state}`)}</span>
       </div>
     </nav>
   );

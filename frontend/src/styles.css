@@ -715,7 +715,7 @@ html[dir="ltr"] .toasts {
   animation: pop 0.28s var(--ease);
 }
 :root[data-theme="dark"] .modal {
-  background: rgba(20, 26, 50, 0.88);
+  background: rgba(14, 31, 22, 0.92);
 }
 @keyframes pop {
   from {
@@ -741,7 +741,7 @@ html[dir="ltr"] .toasts {
   z-index: 70;
   border-radius: var(--r-xl);
   border: 2px dashed rgba(var(--accent-2-rgb), 0.8);
-  background: rgba(11, 16, 32, 0.55);
+  background: rgba(6, 18, 12, 0.6);
   backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
@@ -750,7 +750,7 @@ html[dir="ltr"] .toasts {
   pointer-events: none;
 }
 :root[data-theme="light"] .drop-overlay {
-  background: rgba(238, 241, 251, 0.7);
+  background: rgba(238, 247, 241, 0.7);
 }
 
 /* ---- home ------------------------------------------------------------------- */
@@ -851,6 +851,24 @@ html[dir="ltr"] .toasts {
 .orb-state .sub {
   color: var(--ink-3);
   font-size: 13px;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  text-align: start;
+}
+.nav-item .badge {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-inline-start: auto;
 }
 .stat-tiles {
   display: grid;

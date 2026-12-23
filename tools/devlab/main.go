@@ -103,8 +103,13 @@ func main() {
 		DataDir:   *dir,
 		Protector: store.NopProtector{},
 		Driver:    &awg.NetDriver{},
-		Gateway:   func() (netip.Addr, error) { return netip.MustParseAddr(gatewayIP), nil },
-		Bypass:    func() gameping.Prober { return delayProber{gameping.DirectProber{}, delays} },
+		// Nothing is really blocked here, but the kill switch shows its state.
+		Guard: func(on bool, _ store.Settings) error {
+			log.Printf("kill switch holds the internet closed: %v", on)
+			return nil
+		},
+		Gateway: func() (netip.Addr, error) { return netip.MustParseAddr(gatewayIP), nil },
+		Bypass:  func() gameping.Prober { return delayProber{gameping.DirectProber{}, delays} },
 		IPInfo: func(ctx context.Context, c tunnel.Conn) (string, string, time.Duration, error) {
 			return "203.0.113.7", "DE", 0, nil
 		},

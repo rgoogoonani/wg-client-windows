@@ -17,10 +17,11 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun/netstack"
 	"golang.org/x/crypto/curve25519"
+
+	"github.com/rgoogoonani/wg-client-windows/internal/udpbind"
 )
 
 // Obfuscation are AmneziaWG parameters shared by server and client.
@@ -73,7 +74,7 @@ func Start(listenIP string, obf Obfuscation, allowedIPs string) (*Server, error)
 	if err != nil {
 		return nil, err
 	}
-	dev := device.NewDevice(tdev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "awg-server: "))
+	dev := device.NewDevice(tdev, udpbind.New(), device.NewLogger(device.LogLevelError, "awg-server: "))
 	var uapi strings.Builder
 	port, err := freeUDPPort(listenIP)
 	if err != nil {
@@ -129,6 +130,29 @@ func Start(listenIP string, obf Obfuscation, allowedIPs string) (*Server, error)
 			echo.WriteTo(buf[:n], from)
 		}
 	}()
+	// A peer that tells the address it sees, and writes from a second port
+	// too (like a game's matchmaking server and a player).
+	who, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(serverIP, WhoPort))
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	other, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(serverIP, WhoPort+1))
+	if err != nil {
+		dev.Close()
+		return nil, err
+	}
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			_, from, err := who.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			who.WriteTo([]byte(from.String()), from)
+			other.WriteTo([]byte("hello from another port"), from)
+		}
+	}()
 	// Minimal DNS server answering DNSNames.
 	dnsConn, err := tnet.ListenUDPAddrPort(netip.AddrPortFrom(serverIP, 53))
 	if err != nil {
@@ -181,6 +205,9 @@ func writeObf(b *strings.Builder, o Obfuscation, quick bool) {
 
 // EchoPort is the UDP echo beacon port inside the tunnel.
 const EchoPort = 7770
+
+// WhoPort answers with the address it sees, and says hello from WhoPort+1.
+const WhoPort = 7771
 
 // DNSNames are answered by the DNS server inside the tunnel.
 var DNSNames = map[string]netip.Addr{"game.test.": netip.MustParseAddr("10.99.0.1")}

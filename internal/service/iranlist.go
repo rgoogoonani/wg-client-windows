@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/rgoogoonani/wg-client-windows/internal/split"
+	"github.com/rgoogoonani/wg-client-windows/internal/store"
 )
 
 // IranListURL is the shared list of Iranian IP ranges (published with the
@@ -29,15 +29,11 @@ func (c *Core) loadIranList() {
 
 // refreshIranList downloads the shared list and caches it.
 func (c *Core) refreshIranList(ctx context.Context) error {
-	client := c.opts.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, IranListURL, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := client.Do(req)
+	resp, err := c.opts.HTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -53,14 +49,5 @@ func (c *Core) refreshIranList(ctx context.Context) error {
 		return err
 	}
 	_ = os.MkdirAll(filepath.Dir(c.iranCachePath()), 0o755)
-	return WriteFile(c.iranCachePath(), b)
-}
-
-// WriteFile writes atomically.
-func WriteFile(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return store.WriteFileAtomic(c.iranCachePath(), b, 0o644)
 }

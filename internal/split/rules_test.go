@@ -78,3 +78,46 @@ func TestRulesDecide(t *testing.T) {
 		t.Fatal("expired entries must not bypass")
 	}
 }
+
+// Programs that update themselves move to a new folder each time; a rule
+// for the old one keeps working.
+func TestRulesFollowUpdates(t *testing.T) {
+	const store1 = `C:\Program Files\WindowsApps\Some.Game_1.2.3.0_x64__8wekyb3d8bbwe\Game.exe`
+	r := &Rules{Mode: store.SplitInclude, Apps: []store.AppRule{
+		{Kind: "exe", Value: `C:\Users\u\AppData\Local\Discord\app-1.0.9200\Discord.exe`},
+		{Kind: "exe", Value: store1},
+		{Kind: "folder", Value: `C:\Users\u\AppData\Local\Slack\app-4.40.128`},
+	}}
+	for path, want := range map[string]bool{
+		`C:\Users\u\AppData\Local\Discord\app-1.0.9200\Discord.exe`:    true,
+		`C:\Users\u\AppData\Local\Discord\app-1.0.9211\Discord.exe`:    true,
+		`C:\Users\u\AppData\Local\Discord\app-1.0.9211\Other.exe`:      false,
+		`C:\Users\u\AppData\Local\DiscordPTB\app-1.0.9211\Discord.exe`: false,
+		store1: true,
+		`C:\Program Files\WindowsApps\Some.Game_1.10.0.0_x64__8wekyb3d8bbwe\Game.exe`:      true,
+		`C:\Program Files\WindowsApps\Some.OtherGame_1.10.0.0_x64__8wekyb3d8bbwe\Game.exe`: false,
+		`C:\Users\u\AppData\Local\Slack\app-4.41.0\resources\helper.exe`:                   true,
+		`C:\Users\u\AppData\Local\Slack\update.exe`:                                        false,
+	} {
+		if got := r.Matches(AppFromPath(1, path)); got != want {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+}
+
+// A config that carries only some networks: the rest must not disappear
+// into the tunnel.
+func TestRulesReach(t *testing.T) {
+	reach := NewPrefixSet([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	r := &Rules{Mode: store.SplitOff, Reach: func() *PrefixSet { return reach }}
+	if got := r.Decide(App{}, false, netip.MustParseAddr("10.1.2.3"), nil); got != RouteVPN {
+		t.Errorf("inside: %v", got)
+	}
+	if got := r.Decide(App{}, false, netip.MustParseAddr("8.8.8.8"), nil); got != RouteDirect {
+		t.Errorf("outside: %v", got)
+	}
+	reach = nil
+	if got := r.Decide(App{}, false, netip.MustParseAddr("8.8.8.8"), nil); got != RouteVPN {
+		t.Errorf("no limit: %v", got)
+	}
+}
