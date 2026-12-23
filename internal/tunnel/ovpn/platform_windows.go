@@ -270,7 +270,8 @@ func (p *winPlatform) addRoute(luid winipcfg.LUID, dst netip.Prefix, nh netip.Ad
 // routeToServer sends a VPN server's address over the physical network, so
 // OpenVPN's own traffic never enters the capture adapter or the tunnel. A
 // route left from another network (OpenVPN keeps its own while it
-// reconnects) is replaced.
+// reconnects) is replaced. A server or proxy in the local network has a
+// better route already.
 func (p *winPlatform) routeToServer(server netip.Addr) {
 	if !server.Is4() || server.IsLoopback() {
 		return
@@ -288,7 +289,8 @@ func (p *winPlatform) routeToServer(server netip.Addr) {
 	if rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET); err == nil {
 		for i := range rows {
 			r := &rows[i]
-			if r.DestinationPrefix.Prefix() == dst && (r.InterfaceLUID != luid || r.NextHop.Addr() != gw) {
+			added := r.Protocol == winipcfg.RouteProtocolNetMgmt // not Windows' own
+			if added && r.DestinationPrefix.Prefix() == dst && (r.InterfaceLUID != luid || r.NextHop.Addr() != gw) {
 				_ = r.Delete()
 			}
 		}
@@ -296,6 +298,9 @@ func (p *winPlatform) routeToServer(server netip.Addr) {
 	p.routes = slices.DeleteFunc(p.routes, func(r addedRoute) bool {
 		return r.dst == dst && (r.luid != luid || r.nh != gw)
 	})
+	if winnet.HasOwnRoute4(server) {
+		return
+	}
 	if err := p.addRoute(luid, dst, gw, 0); err != nil {
 		p.logf("openvpn: route to server %s: %v", server, err)
 	}

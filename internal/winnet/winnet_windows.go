@@ -406,3 +406,21 @@ func DefaultGateway4() (gw, local netip.Addr, index uint32, err error) {
 	}
 	return gw, local, index, nil
 }
+
+// HasOwnRoute4 reports whether a physical network has a route to dst that is
+// more specific than the default gateway: dst is in the local network, for
+// example. Routes to exactly dst do not count, programs like OpenVPN add
+// those.
+func HasOwnRoute4(dst netip.Addr) bool {
+	rows, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+	if err != nil {
+		return false
+	}
+	for i := range rows {
+		r := &rows[i]
+		if b := r.DestinationPrefix.PrefixLength; b > 0 && b < 32 && r.DestinationPrefix.Prefix().Contains(dst) && physicalRoute(r) {
+			return true
+		}
+	}
+	return false
+}

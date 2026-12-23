@@ -111,17 +111,34 @@ jobs:
         with:
           name: green-ping-client-setup
           path: dist/
+      - name: Build the end-to-end test of the installed program
+        run: |
+          mkdir e2e
+          GOOS=windows go test -c -o e2e/installed.test.exe ./internal/e2e
+          CGO_ENABLED=0 go build -o e2e/ovpnlab ./tools/ci/ovpnlab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-tools
+          path: e2e/
 
   installer-smoke:
-    name: Install and uninstall on Windows
+    name: Install, use and uninstall on Windows
     needs: installer
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      WSL_UTF8: "1"
+      ALPINE_URL: https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz
+      ALPINE_SHA256: b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: green-ping-client-setup
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-tools
+          path: e2e
       - name: Install the first beta (WG Client), to test the upgrade
         shell: pwsh
         run: |
@@ -133,7 +150,7 @@ jobs:
           for ($i = 0; $i -lt 30 -and $old.Status -ne "Running"; $i++) { Start-Sleep 1; $old.Refresh() }
           if (-not (Test-Path "$env:ProgramData\WG Client\profiles.json")) { Start-Sleep 5 }
           Set-Content "$env:ProgramData\WG Client\upgrade-marker.txt" "kept"
-      - name: Install, check, uninstall
+      - name: Install and check
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -158,6 +175,38 @@ jobs:
           if ((Get-Content "$env:ProgramData\Green Ping Client\upgrade-marker.txt") -ne "kept") { throw "data not taken over" }
           if (Test-Path "$env:ProgramData\WG Client") { throw "old data folder left behind" }
           pnputil /enum-drivers | Select-String -Pattern "ovpn-dco|tap0901" -Context 0,0
+      - name: Start OpenVPN servers in a Linux machine (WSL)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest $env:ALPINE_URL -OutFile alpine.tar.gz
+          $hash = (Get-FileHash alpine.tar.gz -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:ALPINE_SHA256) { throw "alpine.tar.gz hash mismatch: $hash" }
+          New-Item -ItemType Directory C:\lab | Out-Null
+          wsl --import lab C:\lab alpine.tar.gz --version 2
+          wsl -d lab -- apk add --no-cache openvpn
+          wsl -d lab -- sh -c "cp e2e/ovpnlab /usr/bin/ovpnlab && chmod +x /usr/bin/ovpnlab"
+          Start-Process wsl -ArgumentList "-d lab -- /usr/bin/ovpnlab" -RedirectStandardOutput lab.out -RedirectStandardError lab.log -WindowStyle Hidden
+          for ($i = 0; $i -lt 30; $i++) {
+            $ready = Select-String -Path lab.log -Pattern "lab ready at (\S+)" -ErrorAction SilentlyContinue
+            if ($ready) { break }
+            Start-Sleep 1
+          }
+          if (-not $ready) { Get-Content lab.log; throw "the lab did not start" }
+          "WGC_LAB=$($ready.Matches[0].Groups[1].Value)" | Add-Content $env:GITHUB_ENV
+      - name: Use the installed program (OpenVPN, AmneziaWG, split tunnel, kill switch)
+        shell: pwsh
+        run: |
+          & e2e\installed.test.exe "-test.v" "-test.timeout=15m"
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { "--- lab"; Get-Content lab.log -Tail 300 }
+          exit $code
+      - name: Uninstall
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = "$env:ProgramFiles\Green Ping Client"
           Start-Process "$dir\uninstall.exe" -ArgumentList "/S _?=$dir" -Wait
           if (Get-Service GreenPingClient -ErrorAction SilentlyContinue) { throw "service still installed" }
           if (Test-Path "$dir\GreenPingClient.exe") { throw "files left behind" }
