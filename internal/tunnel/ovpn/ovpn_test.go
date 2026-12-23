@@ -216,6 +216,8 @@ type recorder struct {
 	fail   bool
 	lines  []string
 	server []netip.AddrPort
+	// early: the connection counted as up before Up was done.
+	early bool
 }
 
 func (r *recorder) Server(ep netip.AddrPort) {
@@ -230,6 +232,7 @@ func (r *recorder) Up(c *Conn, info UpInfo) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ups = append(r.ups, info)
+	r.early = r.early || c.Snapshot().Up
 	if r.fail {
 		return errors.New("firewall broke")
 	}
@@ -316,6 +319,9 @@ func TestConnectAuthStatsRefreshAndClose(t *testing.T) {
 		Remote: netip.MustParseAddrPort("203.0.113.10:1194"),
 	}
 	rec.mu.Lock()
+	if rec.early {
+		t.Error("connected before the network was set up")
+	}
 	if !slices.Equal(rec.server, []netip.AddrPort{want.Remote}) {
 		t.Errorf("servers announced to the platform: %v", rec.server)
 	}

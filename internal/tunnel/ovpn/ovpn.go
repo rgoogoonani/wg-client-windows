@@ -580,12 +580,14 @@ func (c *Conn) handle(mgmt *management, line string) {
 		// >STATE:time,STATE,description,local_ip,remote_ip,...
 		f := strings.Split(strings.TrimPrefix(line, ">STATE:"), ",")
 		if len(f) >= 2 {
+			connected := f[1] == "CONNECTED"
 			c.mu.Lock()
-			c.state = f[1]
+			if !connected || c.platform == nil {
+				c.state = f[1]
+			}
 			if len(f) >= 4 && f[3] != "" {
 				c.localIP = f[3]
 			}
-			connected := f[1] == "CONNECTED"
 			switch {
 			case connected:
 				c.tlsFailed, c.authFailed = false, false
@@ -605,9 +607,15 @@ func (c *Conn) handle(mgmt *management, line string) {
 			c.mu.Unlock()
 			c.logf("openvpn state: %s", f[1])
 			if apply {
+				// It counts as connected once it can be used: traffic that
+				// starts while routes and DNS are being set gets lost.
 				if err := c.platform.Up(c, info); err != nil {
 					c.fail(tunnel.Errorf(tunnel.CodeTunnelFailed, "setting up the network failed: %v", err))
+					return
 				}
+				c.mu.Lock()
+				c.state = f[1]
+				c.mu.Unlock()
 			}
 		}
 	case strings.HasPrefix(line, ">PASSWORD:"):
@@ -840,11 +848,12 @@ func (c *Conn) lookup(ctx context.Context, host string) (addrs []netip.Addr, err
 		return []netip.Addr{ip}, nil
 	}
 	servers := slices.DeleteFunc(slices.Clone(c.Info().DNS), func(a netip.Addr) bool { return !a.Is4() })
-	for _, server := range append(servers, publicDNS...) {
+	servers = append(servers, publicDNS...)
+	for _, server := range append(servers, servers...) {
 		r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return c.DialContext(ctx, network, net.JoinHostPort(server.String(), "53"))
 		}}
-		one, cancel := context.WithTimeout(ctx, 3*time.Second)
+		one, cancel := context.WithTimeout(ctx, 2*time.Second)
 		addrs, err = r.LookupNetIP(one, "ip4", host)
 		cancel()
 		if err == nil || ctx.Err() != nil {
