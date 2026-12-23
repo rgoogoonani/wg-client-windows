@@ -31,6 +31,7 @@ type management struct {
 	waiting []string
 	current string // sent, not answered yet
 	timer   *time.Timer
+	closed  bool
 }
 
 // send sends commands in this order, after those already waiting.
@@ -70,7 +71,7 @@ func (m *management) terminate() {
 
 // next sends the next command. m.mu is held.
 func (m *management) next() {
-	if m.current != "" || len(m.waiting) == 0 {
+	if m.closed || m.current != "" || len(m.waiting) == 0 {
 		return
 	}
 	line := m.waiting[0]
@@ -114,7 +115,7 @@ func (m *management) close() {
 	if m.timer != nil {
 		m.timer.Stop()
 	}
-	m.waiting, m.timer = nil, nil
+	m.closed, m.timer = true, nil
 	m.mu.Unlock()
 	m.conn.Close()
 }

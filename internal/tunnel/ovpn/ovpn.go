@@ -788,22 +788,70 @@ func (c *Conn) TunnelAddr() netip.Addr {
 // for a test connection, the socket is bound to it.
 func (c *Conn) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	var d net.Dialer
-	if c.probe {
-		ip := c.TunnelAddr()
-		if !ip.Is4() {
-			return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "the test connection has no IPv4 address")
-		}
-		switch network {
-		case "tcp", "tcp4":
-			network, d.LocalAddr = "tcp4", &net.TCPAddr{IP: ip.AsSlice()}
-		case "udp", "udp4":
-			network, d.LocalAddr = "udp4", &net.UDPAddr{IP: ip.AsSlice()}
-		default:
-			return nil, fmt.Errorf("%s is not available through the test connection", network)
-		}
-		d.Control = c.SocketControl()
+	if !c.probe {
+		return d.DialContext(ctx, network, addr)
 	}
-	return d.DialContext(ctx, network, addr)
+	ip := c.TunnelAddr()
+	if !ip.Is4() {
+		return nil, tunnel.Errorf(tunnel.CodeTunnelFailed, "the test connection has no IPv4 address")
+	}
+	switch network {
+	case "tcp", "tcp4":
+		network, d.LocalAddr = "tcp4", &net.TCPAddr{IP: ip.AsSlice()}
+	case "udp", "udp4":
+		network, d.LocalAddr = "udp4", &net.UDPAddr{IP: ip.AsSlice()}
+	default:
+		return nil, fmt.Errorf("%s is not available through the test connection", network)
+	}
+	d.Control = c.SocketControl()
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := c.lookup(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var conn net.Conn
+	for _, a := range addrs {
+		if conn, err = d.DialContext(ctx, network, net.JoinHostPort(a.String(), port)); err == nil {
+			break
+		}
+	}
+	return conn, err
+}
+
+// publicDNS are asked through a test connection when the VPN's own DNS
+// servers do not answer, or the server names none.
+var publicDNS = []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("8.8.8.8")}
+
+// Lookup finds names through a test connection; it is nil for others, where
+// the system's DNS does that. Without it a test would use the DNS of the
+// network the computer is on, which may answer with false addresses.
+func (c *Conn) Lookup() func(ctx context.Context, host string) ([]netip.Addr, error) {
+	if !c.probe {
+		return nil
+	}
+	return c.lookup
+}
+
+func (c *Conn) lookup(ctx context.Context, host string) (addrs []netip.Addr, err error) {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{ip}, nil
+	}
+	servers := slices.DeleteFunc(slices.Clone(c.Info().DNS), func(a netip.Addr) bool { return !a.Is4() })
+	for _, server := range append(servers, publicDNS...) {
+		r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return c.DialContext(ctx, network, net.JoinHostPort(server.String(), "53"))
+		}}
+		one, cancel := context.WithTimeout(ctx, 3*time.Second)
+		addrs, err = r.LookupNetIP(one, "ip4", host)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	return addrs, err
 }
 
 // SocketControl binds sockets to the tunnel's adapter. It is set only for

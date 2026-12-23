@@ -246,7 +246,7 @@ func TestE2EOpenVPNRouteNoExec(t *testing.T) {
 // VPN through sockets bound to it.
 func TestE2EOpenVPNProbe(t *testing.T) {
 	srv := ovpnserver.Start(t, ovpnserver.Options{Push: []string{
-		"redirect-gateway def1", "dhcp-option DNS 10.98.0.53", "block-outside-dns",
+		"redirect-gateway def1", "dhcp-option DNS {gateway}", "block-outside-dns",
 	}})
 	d := realDriver(t)
 	routesBefore := ipRoutes(t)
@@ -272,6 +272,13 @@ func TestE2EOpenVPNProbe(t *testing.T) {
 	p := gameping.ProberFor(conn)
 	if p == nil {
 		t.Fatal("no prober for the test connection")
+	}
+	// Names are found through the VPN, not with the computer's DNS.
+	if got := httpThrough(t, conn, "http://"+ovpnserver.InsideName+":8080/"); got != ovpnserver.Body {
+		t.Fatalf("by name: body %q", got)
+	}
+	if ips, err := p.Resolve(context.Background(), ovpnserver.InsideName); err != nil || len(ips) != 1 || ips[0].String() != srv.Gateway {
+		t.Fatalf("the prober finds %v, %v", ips, err)
 	}
 	ap := netip.MustParseAddrPort(srv.Gateway + ":8080")
 	if _, err := p.Connect(context.Background(), ap, 3*time.Second); err != nil {
