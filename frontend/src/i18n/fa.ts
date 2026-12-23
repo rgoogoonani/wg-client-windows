@@ -269,6 +269,7 @@ export const fa: Record<MessageKey, string> = {
   "common.close": "بستن",
   "common.ok": "باشه",
   "common.retry": "تلاش دوباره",
+  "common.more": "گزینه‌ها",
   "common.copy": "کپی",
   "common.copied": "کپی شد",
   "common.on": "روشن",

@@ -266,6 +266,7 @@ export const en = {
   "common.close": "Close",
   "common.ok": "OK",
   "common.retry": "Try again",
+  "common.more": "More",
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.on": "On",

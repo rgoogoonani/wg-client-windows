@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, type ReactNode } from "react";
+import { Component, Suspense, lazy, useLayoutEffect, useRef, type ReactNode } from "react";
 import { t } from "./i18n";
 import { LoginDialog } from "./components/Dialogs";
 import { DropZone, ServiceBanner, Sidebar, TitleBar, Toasts } from "./components/Shell";
@@ -65,6 +65,12 @@ export default function App() {
   // Re-render everything when the language changes (direction, digits).
   const lang = useStore((s) => s.settings?.language ?? "fa");
   const page = useStore((s) => s.page);
+  const onboarding = useStore((s) => !!s.settings && !s.settings.onboardingDone);
+  const main = useRef<HTMLElement>(null);
+  // Every page starts at its top, however far the last one was scrolled.
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = 0;
+  }, [page, onboarding]);
   return (
     <>
       <div className="aurora" aria-hidden>
@@ -76,7 +82,7 @@ export default function App() {
       <TitleBar />
       <div className="body">
         <Sidebar />
-        <main className="main">
+        <main className="main" ref={main}>
           <div className="col" style={{ gap: 14 }}>
             <ServiceBanner />
             <PageBoundary page={page}>

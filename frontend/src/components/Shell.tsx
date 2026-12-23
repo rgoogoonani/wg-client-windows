@@ -48,14 +48,14 @@ export function Sidebar() {
   return (
     <nav className="glass sidebar" aria-label="main">
       {nav.map(({ page: p, icon: Icon, key }) => (
-        <button key={p} className={`nav-item ${page === p ? "active" : ""}`} onClick={() => go(p)} aria-current={page === p ? "page" : undefined}>
+        <button key={p} className={`nav-item ${page === p ? "active" : ""}`} onClick={() => go(p)} title={t(key)} aria-label={t(key)} aria-current={page === p ? "page" : undefined}>
           <Icon size={19} strokeWidth={1.9} />
           <span>{t(key)}</span>
           {p === "settings" && update && <i className="badge" />}
         </button>
       ))}
       <div className="grow" />
-      <div className="side-status">
+      <div className="side-status" title={t(`state.${status.state}`)}>
         <i className="dot" style={{ background: stateColor[status.state] }} />
         <span className="ellipsis">{status.state === "connected" && status.profileName ? status.profileName : t(`state.${status.state}`)}</span>
       </div>
