@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2,
 import { useState } from "react";
 import type { AppRule, Game, Profile, Settings } from "../api/types";
 import { AppPicker, ruleKey, ruleLabel } from "../components/AppPicker";
+import { UpdateCard } from "../components/Update";
 import { LineChart, Legend } from "../components/Chart";
 import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
@@ -376,6 +377,7 @@ export default function HomePage() {
   if (!profiles.length) {
     return (
       <div className="page">
+        <UpdateCard />
         <Glass className="card">
           <Empty icon={<Plus size={40} />} title={t("home.noConfig")}>
             <div className="small">{t("home.addHint")}</div>
@@ -392,6 +394,7 @@ export default function HomePage() {
   const connected = status.state === "connected";
   return (
     <div className="page home">
+      <UpdateCard />
       <div className="col" style={{ gap: 14 }}>
         <Glass className="hero">
           <ConnectOrb />

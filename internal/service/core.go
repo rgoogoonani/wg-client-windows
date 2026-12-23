@@ -147,6 +147,7 @@ func New(opts Options) (*Core, error) {
 	c.registerGameMethods()
 	c.registerMonitorMethods()
 	c.registerModeMethods()
+	c.registerUpdateMethods()
 	c.Manager.OnFailed = c.onFailed
 	c.subs = newSubscriptionUpdater(c)
 	c.stopLoops = make(chan struct{})
@@ -161,11 +162,10 @@ func (c *Core) Start() {
 	c.subs.start()
 	c.background(func() { c.failoverWatch(c.stopLoops) })
 	go c.refreshGamesLoop(c.stopLoops)
-	s := c.Settings.Get()
-	if s.AutoConnect && s.LastProfileID != "" {
-		if _, err := c.Store.Get(s.LastProfileID); err == nil {
-			c.Log.Logf("auto-connecting to the last used profile")
-			if err := c.Manager.AutoConnect(s.LastProfileID); err != nil {
+	if id, why := c.startProfile(); id != "" {
+		if _, err := c.Store.Get(id); err == nil {
+			c.Log.Logf("%s", why)
+			if err := c.Manager.AutoConnect(id); err != nil {
 				c.Log.Logf("auto-connect failed: %v", err)
 			}
 		}

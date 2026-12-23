@@ -360,6 +360,31 @@ func TestInstalledAmneziaWG(t *testing.T) {
 		}
 	})
 
+	if update := os.Getenv("WGC_UPDATE"); update != "" {
+		// As the app does it: the setup stops the service and starts the new one.
+		step("update while connected", true, store.SplitTunnel{Mode: store.SplitOff}, func(t *testing.T) {
+			before := m.waitState(t, tunnel.StateConnected, time.Second)
+			var resumes bool
+			if m.call(t, "app.prepareUpdate", map[string]any{}, &resumes); !resumes {
+				t.Fatal("the service will not connect again")
+			}
+			if out, err := exec.Command(update, "/UPDATE").CombinedOutput(); err != nil {
+				t.Fatalf("setup: %v %s", err, out)
+			}
+			for end := time.Now().Add(30 * time.Second); m.try("status.get", nil, nil) != nil && time.Now().Before(end); {
+				time.Sleep(200 * time.Millisecond)
+			}
+			after := m.waitState(t, tunnel.StateConnected, 60*time.Second)
+			if !after.Since.After(before.Since) {
+				t.Errorf("connected since %v, before the update since %v", after.Since, before.Since)
+			}
+			eventually(t, "VPN program after the update", m.vpnApp, web, inside)
+			if got := get(m.otherApp, "http://1.1.1.1/"); !unreachable(got) {
+				t.Errorf("traffic went around the VPN: %s", got)
+			}
+		})
+	}
+
 	var apps json.RawMessage
 	m.call(t, "stats.apps", map[string]any{"id": id, "days": 1}, &apps)
 	if !strings.Contains(strings.ToLower(string(apps)), "vpn-app") {

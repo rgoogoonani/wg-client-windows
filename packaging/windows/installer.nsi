@@ -6,6 +6,9 @@
 ; drivers. User data in %ProgramData%\Green Ping Client is kept on uninstall.
 ; The first beta (called WG Client) is removed first; the service takes over
 ; its data.
+;
+; /UPDATE (from the app's own update): no questions, only the progress, and
+; the app opens again at the end. /S shows nothing at all.
 
 Unicode true
 ManifestDPIAware true
@@ -60,8 +63,12 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Green Ping Client contributors"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 
+Var Update
+
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWelcome
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipFinish
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -89,17 +96,24 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update "1"
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
   SetRegView 64
 FunctionEnd
 
-; Stops the service and closes the app so files can be replaced.
+; Stops the service and closes the app so files can be replaced. No /T: an
+; update's setup is a child of the app. openvpn.exe ends with the service.
 !macro StopApp
   nsExec::Exec 'powershell -NoProfile -NonInteractive -Command "Stop-Service -Name ${SERVICE} -Force -ErrorAction SilentlyContinue"'
   Pop $0
-  nsExec::Exec 'taskkill /F /T /IM ${EXE}'
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
   Pop $0
   Sleep 500
 !macroend
@@ -112,6 +126,19 @@ FunctionEnd
 Function LaunchApp
   ; explorer.exe starts the app without the installer's administrator rights.
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXE}"'
+FunctionEnd
+
+Function SkipWelcome
+  ${If} $Update == "1"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function SkipFinish
+  ${If} $Update == "1"
+    Call LaunchApp
+    Abort
+  ${EndIf}
 FunctionEnd
 
 ; Removes the first beta (WG Client) with its own uninstaller, which keeps
@@ -205,11 +232,13 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  ; Setups the app downloaded to update itself.
+  RMDir /r "$LOCALAPPDATA\${NAME}\setup"
   SetShellVarContext all
   ; Removing the service disconnects and removes the firewall rules.
   nsExec::ExecToLog '"$INSTDIR\${EXE}" /uninstallservice'
   Pop $0
-  nsExec::Exec 'taskkill /F /T /IM ${EXE}'
+  nsExec::Exec 'taskkill /F /IM ${EXE}'
   Pop $0
   !insertmacro DeleteAdapter "${NAME} OpenVPN"
   !insertmacro DeleteAdapter "${NAME} OpenVPN TAP"

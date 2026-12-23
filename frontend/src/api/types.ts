@@ -299,6 +299,16 @@ export interface UpdateInfo {
   url: string;
   notes?: string;
   asset?: string;
+  checked?: string;
+}
+
+/** How far the installation of an update is. */
+export interface UpdateState {
+  phase: "" | "downloading" | "starting" | "failed";
+  done?: number;
+  total?: number;
+  error?: string;
+  detail?: string;
 }
 
 export interface ServiceEvent {

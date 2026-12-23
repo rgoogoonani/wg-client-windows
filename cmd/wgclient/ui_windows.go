@@ -112,9 +112,13 @@ func runWindowsUI() error {
 	go d.bridge.Run(ctx)
 	go updates.Watch(ctx, func(info ui.UpdateInfo) {
 		var s struct {
-			Notifications bool `json:"notifications"`
+			Notifications bool   `json:"notifications"`
+			Mode          string `json:"mode"`
+			Gaming        struct {
+				QuietNotifications bool `json:"quietNotifications"`
+			} `json:"gaming"`
 		}
-		if d.call("settings.get", nil, &s) != nil || !s.Notifications {
+		if d.call("settings.get", nil, &s) != nil || !s.Notifications || s.Mode == "gaming" && s.Gaming.QuietNotifications {
 			return
 		}
 		d.notify(mustJSON(map[string]any{"kind": "update", "data": map[string]string{"version": info.Latest}}))
@@ -333,6 +337,10 @@ func (d *desktop) notify(data json.RawMessage) {
 func (d *desktop) registerLocal() *ui.Updates {
 	b := d.bridge
 	updates := ui.RegisterCommon(b, func() map[string]any { return map[string]any{"desktop": true} })
+	if dir, err := os.UserCacheDir(); err == nil {
+		updates.Dir = filepath.Join(dir, app.Name)
+	}
+	updates.Start = startSetup
 	b.Handle("ui.apps", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		apps := winapps.List()
 		out := make([]ui.AppInfo, 0, len(apps))
@@ -438,6 +446,22 @@ func (d *desktop) registerLocal() *ui.Updates {
 		return nil, nil
 	})
 	return updates
+}
+
+// startSetup runs a downloaded setup (packaging/windows/installer.nsi) in its
+// update mode: it asks nothing, closes this program and opens it again.
+func startSetup(setup string) error {
+	verb, _ := windows.UTF16PtrFromString("open")
+	file, err := windows.UTF16PtrFromString(setup)
+	if err != nil {
+		return err
+	}
+	args, _ := windows.UTF16PtrFromString("/UPDATE")
+	err = windows.ShellExecute(0, verb, file, args, nil, windows.SW_SHOWNORMAL)
+	if errors.Is(err, windows.ERROR_CANCELLED) {
+		return ui.CodedError("cancelled", err.Error()) // Windows' permission question
+	}
+	return err
 }
 
 func baseName(p string) string {

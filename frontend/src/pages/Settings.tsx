@@ -1,11 +1,12 @@
-import { Copy, Download, ExternalLink, FileText, Info, Link2, RefreshCw, Trash2 } from "lucide-react";
+import { Copy, ExternalLink, FileText, Info, Link2, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { LogLine, Settings, Subscription, UpdateInfo } from "../api/types";
 import { call, inWails } from "../api/transport";
+import { UpdateActions } from "../components/Update";
 import { Confirm, Glass, Segmented, Setting, Spinner, Toggle } from "../components/ui";
 import { isolate, t, version } from "../i18n";
 import { ago, asciiDigits, parseIPs, parseNumber } from "../lib/format";
-import { act, saveSettings, setState, toast, useStore } from "../store";
+import { act, openURL, saveSettings, setState, toast, useStore } from "../store";
 
 const RELEASES = "https://github.com/rgoogoonani/wg-client/releases";
 
@@ -16,11 +17,6 @@ function Section({ title, children }: { title: ReactNode; children: ReactNode })
       {children}
     </Glass>
   );
-}
-
-export function openURL(url: string) {
-  if (inWails) act("ui.openURL", { url });
-  else window.open(url, "_blank", "noopener");
 }
 
 function Startup() {
@@ -111,11 +107,11 @@ function Updates({ s }: { s: Settings }) {
     setBusy(true);
     const update = await act<UpdateInfo>("ui.checkUpdate");
     setBusy(false);
-    if (update) setState({ update });
+    if (update) setState({ update, updateLater: "" });
   };
   return (
     <Section title={t("settings.updates")}>
-      <Setting label={t("settings.checkUpdates")}>
+      <Setting label={t("settings.checkUpdates")} hint={t("settings.checkUpdatesHint")}>
         <Toggle on={s.checkUpdates} label={t("settings.checkUpdates")} onChange={(v) => saveSettings({ checkUpdates: v })} />
       </Setting>
       <div className="row" style={{ paddingTop: 10, flexWrap: "wrap" }}>
@@ -123,22 +119,16 @@ function Updates({ s }: { s: Settings }) {
           {busy ? <Spinner size={14} /> : <RefreshCw size={14} />}
           {t("settings.checkNow")}
         </button>
-        {info && !info.newer && <span className="muted small">{t("settings.upToDate")}</span>}
-        {info?.newer && (
-          <>
-            <span className="small" style={{ fontWeight: 600 }}>
-              {t("settings.updateAvailable", { v: version(info.latest) })}
-            </span>
-            <button className="btn sm primary" onClick={() => openURL(info.asset || info.url)}>
-              <Download size={14} />
-              {t("settings.download")}
-            </button>
-          </>
+        {info && (
+          <span className="small">
+            {info.newer ? <b>{t("update.title", { v: version(info.latest) })}</b> : <span>{t("settings.upToDate")}</span>}{" "}
+            <span className="muted">{t("settings.checkedAt", { time: ago(info.checked) })}</span>
+          </span>
         )}
       </div>
-      {info?.newer && info.notes && (
-        <div className="logs" style={{ marginTop: 10, maxHeight: 160 }}>
-          {info.notes}
+      {info?.newer && (
+        <div style={{ paddingTop: 12 }}>
+          <UpdateActions info={info} />
         </div>
       )}
     </Section>
