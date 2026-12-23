@@ -42,6 +42,8 @@ jobs:
           npm run build
       - name: Unit and integration tests
         run: go test -race -count=1 -json ./... | go run ./tools/ci/annotate
+      - name: Update check against the real GitHub
+        run: WGC_ONLINE=1 go test -count=1 -v -run TestCheckUpdateOnline ./internal/ui
       - name: Install OpenVPN
         run: sudo apt-get update && sudo apt-get install -y openvpn
       - name: Real TUN device and OpenVPN server tests
@@ -111,12 +113,27 @@ jobs:
         with:
           name: green-ping-client-setup
           path: dist/
+      - name: Build the next version, to test the update
+        env:
+          DIST: ${{ github.workspace }}/next
+          WORK: ${{ github.workspace }}/build/next
+          WINTUN_ZIP: ${{ github.workspace }}/build/windows/dl/wintun.zip
+          OPENVPN_MSI: ${{ github.workspace }}/build/windows/dl/openvpn.msi
+        run: |
+          export VERSION=0.0.$((GITHUB_RUN_NUMBER + 1))
+          export OPENVPN_SRC=$(ls "$GITHUB_WORKSPACE"/dist/openvpn-*.tar.gz)
+          packaging/windows/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: green-ping-client-setup-next
+          path: next/
       - name: Build the end-to-end test of the installed program
         run: |
           mkdir e2e
           GOOS=windows go test -c -o e2e/installed.test.exe ./internal/e2e
           CGO_ENABLED=0 go build -o e2e/ovpnlab ./tools/ci/ovpnlab
-          cp tools/ci/window.ps1 e2e/
+          GOOS=windows go build -o e2e/devreleases.exe ./tools/devreleases
+          cp tools/ci/*.ps1 e2e/
       - uses: actions/upload-artifact@v4
         with:
           name: e2e-tools
@@ -136,6 +153,10 @@ jobs:
         with:
           name: green-ping-client-setup
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: green-ping-client-setup-next
+          path: next
       - uses: actions/download-artifact@v4
         with:
           name: e2e-tools
@@ -180,14 +201,30 @@ jobs:
         id: window
         shell: pwsh
         run: e2e\window.ps1 -Shots shots
+      - name: Update from inside the program
+        id: update
+        if: success() || steps.window.outcome == 'failure'
+        shell: pwsh
+        run: e2e\update.ps1 -Next next -Version "0.0.$([int]$env:GITHUB_RUN_NUMBER + 1)" -Server e2e\devreleases.exe -Shots shots
       - name: Pictures of the window
         if: always() && steps.window.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: window
           path: shots/*.png
+      - name: Pictures in the log (temporary)
+        if: always() && steps.update.outcome != 'skipped'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem shots\*update*.png -ErrorAction SilentlyContinue) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $m = New-Object System.IO.MemoryStream
+            $img.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "SHOT $($f.BaseName) " + [Convert]::ToBase64String($m.ToArray())
+          }
       - name: Prepare a Linux machine for OpenVPN servers (WSL)
-        if: success() || steps.window.outcome == 'failure'
+        if: success() || steps.window.outcome == 'failure' || steps.update.outcome == 'failure'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -199,7 +236,7 @@ jobs:
           wsl -d lab -- apk add --no-cache openvpn
           wsl -d lab -- sh -c "cp e2e/ovpnlab /usr/bin/ovpnlab && chmod +x /usr/bin/ovpnlab"
       - name: Use the installed program (OpenVPN, AmneziaWG, split tunnel, kill switch)
-        if: success() || steps.window.outcome == 'failure'
+        if: success() || steps.window.outcome == 'failure' || steps.update.outcome == 'failure'
         shell: pwsh
         run: |
           # The servers end with this step.
@@ -211,6 +248,7 @@ jobs:
           }
           if (-not $ready) { Get-Content lab.log; throw "the lab did not start" }
           $env:WGC_LAB = $ready.Matches[0].Groups[1].Value
+          $env:WGC_UPDATE = (Get-Item next\*-setup.exe).FullName
           & e2e\installed.test.exe "-test.v" "-test.timeout=15m"
           $code = $LASTEXITCODE
           if ($code -ne 0) { "--- lab"; Get-Content lab.log -Tail 300 }
