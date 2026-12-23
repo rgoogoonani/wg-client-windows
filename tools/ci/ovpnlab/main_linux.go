@@ -93,12 +93,12 @@ func main() {
 	go serveDNS()
 	go func() {
 		log.Fatal(http.ListenAndServe(":80", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			from, _, _ := net.SplitHostPort(r.RemoteAddr)
+			log.Printf("web: %s asks for http://%s%s", from, r.Host, r.URL.Path)
 			if r.URL.Path == "/generate_204" {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			from, _, _ := net.SplitHostPort(r.RemoteAddr)
-			log.Printf("web: %s asks for http://%s%s", from, r.Host, r.URL.Path)
 			fmt.Fprintf(w, "lab sees %s\n", from)
 		})))
 	}()
