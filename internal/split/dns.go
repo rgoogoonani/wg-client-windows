@@ -235,7 +235,8 @@ func (d *dnsProxy) ask(dialer Dialer, servers []netip.AddrPort, q []byte, tcp bo
 
 // askEither is used while only some programs use the VPN: when the VPN
 // cannot answer (soon), the rest of the computer still needs names, so ask
-// directly rather than cut every program off.
+// directly rather than cut every program off. The same goes for names the
+// VPN does not know: the router or an office server may.
 func (d *dnsProxy) askEither(name string, servers []netip.AddrPort, q []byte, tcp bool) []byte {
 	vpn := make(chan []byte, 1)
 	go func() {
@@ -252,12 +253,13 @@ func (d *dnsProxy) askEither(name string, servers []netip.AddrPort, q []byte, tc
 	}
 	t := time.NewTimer(patience)
 	defer t.Stop()
+	var no []byte // "no such name", says the VPN
 	select {
 	case resp := <-vpn:
-		if resp != nil {
+		if nameExists(resp) {
 			return resp
 		}
-		vpn = nil
+		no, vpn = resp, nil
 	case <-t.C:
 	}
 	direct := make(chan []byte, 1)
@@ -265,22 +267,28 @@ func (d *dnsProxy) askEither(name string, servers []netip.AddrPort, q []byte, tc
 		resp, _ := d.ask(d.e.opts.Direct, d.cfg.Direct(), q, tcp)
 		direct <- resp
 	}()
+	better := func(resp []byte) []byte {
+		if resp == nil || no != nil && !nameExists(resp) {
+			return no
+		}
+		return resp
+	}
 	var fallback []byte
 	t.Reset(patience)
 	late := false
 	for {
 		select {
 		case resp := <-vpn:
-			if resp != nil {
+			if nameExists(resp) {
 				return resp
 			}
-			if vpn = nil; direct == nil {
-				return fallback
+			if no, vpn = resp, nil; direct == nil {
+				return better(fallback)
 			}
 		case resp := <-direct:
 			direct = nil
 			if vpn == nil || late && resp != nil {
-				return resp
+				return better(resp)
 			}
 			fallback = resp
 		case <-t.C:
@@ -290,6 +298,11 @@ func (d *dnsProxy) askEither(name string, servers []netip.AddrPort, q []byte, tc
 			}
 		}
 	}
+}
+
+// nameExists reports whether resp is an answer other than "no such name".
+func nameExists(resp []byte) bool {
+	return resp != nil && dnsmessage.RCode(resp[3]&0xf) != dnsmessage.RCodeNameError
 }
 
 func exchange(ctx context.Context, dialer Dialer, server netip.AddrPort, q []byte, tcp bool) ([]byte, error) {

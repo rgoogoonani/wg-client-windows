@@ -8,8 +8,9 @@
 //   - Behind them, 1.1.1.1, 8.8.8.8 and 203.0.113.1 are this machine. Its web
 //     server tells the address it was called from, so a caller sees whether
 //     it came through the VPN or reached the real 1.1.1.1.
-//   - Port 8081 (not through the VPN) hands out the client configs and stops
-//     a server for a while: /udp.ovpn, /login.ovpn, /down?server=udp&for=10s.
+//   - Port 8081 (not through the VPN) hands out the client configs
+//     (/udp.ovpn, /login.ovpn) and stops a server for a while
+//     (/down?server=udp&for=10s).
 //
 // It needs root, openvpn and /dev/net/tun.
 package main
@@ -173,9 +174,10 @@ func (s *server) stop(d time.Duration) {
 	}
 }
 
-// serveDNS knows only names that exist behind the VPN.
+// serveDNS knows only names that exist behind the VPN. public.test is the
+// real 1.1.1.1 for programs that go around the VPN.
 func serveDNS() {
-	names := map[string]string{"lab.test.": webIP, "cp.cloudflare.com.": webIP}
+	names := map[string]string{"lab.test.": webIP, "cp.cloudflare.com.": webIP, "public.test.": "1.1.1.1"}
 	c, err := net.ListenPacket("udp4", dnsIP+":53")
 	if err != nil {
 		log.Fatal(err)

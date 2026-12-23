@@ -3,9 +3,11 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,14 +46,17 @@ func (m *machine) try(method string, params, out any) error {
 
 // get fetches a page with one of the programs and returns "status body".
 func get(program, url string) string {
-	out, err := exec.Command(program, "-s", "-m", "6", "-w", `\n%{http_code}`, url).Output()
-	if err != nil {
+	start := time.Now()
+	out, err := exec.Command(program, "-s", "-m", "6", "-w", " %{http_code}", url).Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		why := map[int]string{6: "name not found", 7: "refused", 28: "no answer"}[exit.ExitCode()]
+		return fmt.Sprintf("failed: %s (curl %d) after %v", why, exit.ExitCode(), time.Since(start).Round(100*time.Millisecond))
+	} else if err != nil {
 		return "failed: " + err.Error()
 	}
-	body, code, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	if code == "" {
-		body, code = "", body
-	}
+	words := strings.Fields(string(out))
+	body, code := strings.Join(words[:len(words)-1], " "), words[len(words)-1]
 	if len(body) > 60 {
 		body = body[:60] + "…"
 	}
@@ -187,6 +192,17 @@ func (m *machine) splitModes() map[string]store.SplitTunnel {
 	}
 }
 
+// others checks a program that does not use the VPN.
+func (m *machine) others(t *testing.T, split store.SplitTunnel) {
+	t.Helper()
+	eventually(t, "other program, address", m.otherApp, "http://1.1.1.1/", realInternet)
+	eventually(t, "other program, name", m.otherApp, "http://public.test/", realInternet)
+	if split.Mode == store.SplitInclude {
+		// The test servers' DNS does not know this one.
+		eventually(t, "other program, name the VPN does not know", m.otherApp, "http://www.gstatic.com/generate_204", func(s string) bool { return strings.HasPrefix(s, "204") })
+	}
+}
+
 func TestInstalledOpenVPN(t *testing.T) {
 	m := setup(t)
 	udp := m.add(t, "udp", m.labGet(t, "/udp.ovpn"))
@@ -234,8 +250,7 @@ func TestInstalledOpenVPN(t *testing.T) {
 			m.connect(t, udp)
 			eventually(t, "VPN program, address", m.vpnApp, "http://1.1.1.1/", throughLab("10.98.1."))
 			eventually(t, "VPN program, name", m.vpnApp, "http://lab.test/", throughLab("10.98.1."))
-			eventually(t, "other program, address", m.otherApp, "http://1.1.1.1/", realInternet)
-			eventually(t, "other program, name", m.otherApp, "http://www.gstatic.com/generate_204", func(s string) bool { return strings.HasPrefix(s, "204") })
+			m.others(t, split)
 		})
 	}
 
@@ -307,6 +322,7 @@ func TestInstalledAmneziaWG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	awgserver.DNSNames["public.test."] = netip.MustParseAddr("1.1.1.1")
 	id := m.add(t, "awg", srv.ClientConfig)
 	inside := func(s string) bool { return s == "200 "+awgserver.Body }
 	const web, name = "http://10.99.0.1/", "http://game.test/"
@@ -332,8 +348,7 @@ func TestInstalledAmneziaWG(t *testing.T) {
 	}
 	for title, split := range m.splitModes() {
 		step(title, false, split, func(t *testing.T) {
-			eventually(t, "other program, address", m.otherApp, "http://1.1.1.1/", realInternet)
-			eventually(t, "other program, name", m.otherApp, "http://www.gstatic.com/generate_204", func(s string) bool { return strings.HasPrefix(s, "204") })
+			m.others(t, split)
 			if got := get(m.otherApp, web); !unreachable(got) {
 				t.Errorf("the other program got into the VPN: %s", got)
 			}

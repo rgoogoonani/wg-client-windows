@@ -20,7 +20,7 @@ func (failDialer) DialContext(context.Context, string, string) (net.Conn, error)
 	return nil, errors.New("tunnel down")
 }
 
-// localDNS answers every A question with addr.
+// localDNS answers every A question with addr (none: no name exists).
 func localDNS(t *testing.T, addr netip.Addr) netip.AddrPort {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -42,6 +42,10 @@ func localDNS(t *testing.T, addr netip.Addr) netip.AddrPort {
 			}
 			q, err := p.Question()
 			if err != nil {
+				continue
+			}
+			if !addr.IsValid() {
+				pc.WriteTo(reply(h, q, dnsmessage.RCodeNameError), from)
 				continue
 			}
 			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true})
@@ -169,6 +173,31 @@ func TestDNSPrefersTheVPNsAnswer(t *testing.T) {
 	e.rules.Store(&Rules{Mode: store.SplitInclude})
 	if got, _ := answerA(t, d.answer(query(t, "discord.com."), false)); got != want {
 		t.Fatalf("got %v, want the VPN's answer", got)
+	}
+}
+
+// The home router and the office know names that the internet does not.
+func TestDNSNamesOfTheLocalNetwork(t *testing.T) {
+	none, nas := localDNS(t, netip.Addr{}), netip.MustParseAddr("192.168.1.20")
+	home := localDNS(t, nas)
+	for _, c := range []struct {
+		name   string
+		mode   string
+		direct netip.AddrPort
+		want   netip.Addr
+		rcode  dnsmessage.RCode
+	}{
+		{"known at home", store.SplitInclude, home, nas, dnsmessage.RCodeSuccess},
+		{"known nowhere", store.SplitInclude, none, netip.Addr{}, dnsmessage.RCodeNameError},
+		{"home does not answer", store.SplitInclude, netip.MustParseAddrPort("127.0.0.1:9"), netip.Addr{}, dnsmessage.RCodeNameError},
+		{"everything through the VPN", store.SplitExclude, home, netip.Addr{}, dnsmessage.RCodeNameError},
+	} {
+		e := &Engine{opts: Options{VPN: &net.Dialer{}, Direct: &net.Dialer{}, Logf: t.Logf}}
+		d := newDNSProxy(e, DNSConfig{VPN: Servers(none), Direct: Servers(c.direct)})
+		e.rules.Store(&Rules{Mode: c.mode})
+		if got, rc := answerA(t, d.answer(query(t, "nas.lan."), false)); got != c.want || rc != c.rcode {
+			t.Errorf("%s: got %v (%v)", c.name, got, rc)
+		}
 	}
 }
 

@@ -175,7 +175,7 @@ jobs:
           if ((Get-Content "$env:ProgramData\Green Ping Client\upgrade-marker.txt") -ne "kept") { throw "data not taken over" }
           if (Test-Path "$env:ProgramData\WG Client") { throw "old data folder left behind" }
           pnputil /enum-drivers | Select-String -Pattern "ovpn-dco|tap0901" -Context 0,0
-      - name: Start OpenVPN servers in a Linux machine (WSL)
+      - name: Prepare a Linux machine for OpenVPN servers (WSL)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -186,6 +186,10 @@ jobs:
           wsl --import lab C:\lab alpine.tar.gz --version 2
           wsl -d lab -- apk add --no-cache openvpn
           wsl -d lab -- sh -c "cp e2e/ovpnlab /usr/bin/ovpnlab && chmod +x /usr/bin/ovpnlab"
+      - name: Use the installed program (OpenVPN, AmneziaWG, split tunnel, kill switch)
+        shell: pwsh
+        run: |
+          # The servers end with this step.
           Start-Process wsl -ArgumentList "-d lab -- /usr/bin/ovpnlab" -RedirectStandardOutput lab.out -RedirectStandardError lab.log -WindowStyle Hidden
           for ($i = 0; $i -lt 30; $i++) {
             $ready = Select-String -Path lab.log -Pattern "lab ready at (\S+)" -ErrorAction SilentlyContinue
@@ -193,10 +197,7 @@ jobs:
             Start-Sleep 1
           }
           if (-not $ready) { Get-Content lab.log; throw "the lab did not start" }
-          "WGC_LAB=$($ready.Matches[0].Groups[1].Value)" | Add-Content $env:GITHUB_ENV
-      - name: Use the installed program (OpenVPN, AmneziaWG, split tunnel, kill switch)
-        shell: pwsh
-        run: |
+          $env:WGC_LAB = $ready.Matches[0].Groups[1].Value
           & e2e\installed.test.exe "-test.v" "-test.timeout=15m"
           $code = $LASTEXITCODE
           if ($code -ne 0) { "--- lab"; Get-Content lab.log -Tail 300 }
