@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Game } from "../api/types";
-import { gameOfRule } from "./games";
+import type { AppRule, Game } from "../api/types";
+import { gameForPick, gameOfRule } from "./games";
 
 const game = (id: string, en: string, exe?: string): Game => ({ id, name: { en }, platforms: ["windows"], regions: [], processes: exe ? { windows: [exe] } : undefined });
 const games = [
@@ -21,5 +21,19 @@ describe("gameOfRule", () => {
     expect(id("folder", "D:\\Games\\R6", "Tom Clancy's Rainbow Six® Siege X")).toBe("rainbow-six-siege");
     expect(id("folder", "D:\\Games\\Other", "Other Game")).toBeUndefined();
     expect(id("folder", "D:\\Games\\Other")).toBeUndefined();
+  });
+});
+
+describe("gameForPick", () => {
+  const cs2: AppRule = { kind: "exe", value: "D:\\cs2.exe" };
+  const cod: AppRule = { kind: "exe", value: "D:\\cod.exe" };
+  const pick = (picked: AppRule[], rule: AppRule, current?: string) => gameForPick(games, picked, rule, current)?.id;
+  it("follows the picked game, but keeps one that was picked before", () => {
+    expect(pick([], cs2, "call-of-duty")).toBe("cs2");
+    expect(pick([cod], cs2, "call-of-duty")).toBeUndefined();
+    expect(pick([], { kind: "exe", value: "D:\\Telegram.exe" }, "cs2")).toBeUndefined();
+  });
+  it("does not take the games group for the player's own pick", () => {
+    expect(pick([{ kind: "name", value: "cod.exe", preset: "games" }], cs2, "call-of-duty")).toBe("cs2");
   });
 });

@@ -61,12 +61,24 @@ export function Setting({ label, hint, children }: { label: ReactNode; hint?: Re
   );
 }
 
+/** Open dialogs, the topmost last: Escape closes only that one. */
+const openModals: object[] = [];
+
 export function Modal({ title, onClose, children, actions, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode; wide?: boolean }) {
+  const close = useRef(onClose);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const me = {};
+    openModals.push(me);
+    const k = (e: KeyboardEvent) => e.key === "Escape" && openModals.at(-1) === me && close.current();
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener("keydown", k);
+      openModals.splice(openModals.indexOf(me), 1);
+    };
+  }, []);
   return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="glass modal" role="dialog" aria-modal="true" style={wide ? { width: "min(720px, calc(100vw - 40px))" } : undefined}>

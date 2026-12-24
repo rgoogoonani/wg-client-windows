@@ -57,7 +57,7 @@ Step "save a backup with Windows' save dialog" {
 }
 
 Step "choose a program with Windows' open dialog" {
-  Press (Find $T::Button "برنامه‌ها")
+  Press (Find $T::Button "تفکیک ترافیک")
   Press (Find $T::TabItem "فقط انتخاب‌شده‌ها")
   Press (Find $T::Button "انتخاب برنامه‌ها")
   Press (Find $T::TabItem "نصب‌شده")

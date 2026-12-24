@@ -31,12 +31,25 @@ type AppRule struct {
 
 // SplitTunnel configures per-application routing.
 type SplitTunnel struct {
-	Mode string    `json:"mode"`
+	Mode string `json:"mode"`
+	// Apps is the one list of selected programs, for every mode.
 	Apps []AppRule `json:"apps"`
+	// LastMode is the mode that used Apps last while Mode is "off": programs
+	// kept out of the VPN must not become the ones that use it.
+	LastMode string `json:"lastMode,omitempty"`
 	// BypassIranDomains resolves and routes .ir domains outside the VPN.
 	BypassIranDomains bool `json:"bypassIranDomains"`
 	// BypassIranIPs routes Iranian IP ranges outside the VPN.
 	BypassIranIPs bool `json:"bypassIranIps"`
+}
+
+// AppsFor tells what the selected programs are for: SplitInclude,
+// SplitExclude or, when they were never used, "" or SplitOff.
+func (s SplitTunnel) AppsFor() string {
+	if s.Mode == SplitOff {
+		return s.LastMode
+	}
+	return s.Mode
 }
 
 // Usage modes.
@@ -46,15 +59,20 @@ const (
 	ModeCustom   = "custom"
 )
 
-// Gaming configures gaming mode.
+// Gaming configures gaming mode. The programs that use the VPN in it are
+// the ones in SplitTunnel.Apps.
 type Gaming struct {
+	// GameID and RegionID choose the servers of the ping test.
 	GameID   string `json:"gameId,omitempty"`
 	RegionID string `json:"regionId,omitempty"`
-	// Apps are the game programs the user picked from the installed or
-	// running programs; they go through the VPN with the game list's own
-	// process names for GameID.
+	// ListStarted is set once gaming mode has put the known games on the
+	// list of selected programs; from then on the list is the user's.
+	ListStarted bool `json:"listStarted,omitempty"`
+	// Apps wait here to join the selected programs when gaming mode starts:
+	// the list of the last time, put aside for one of excluded programs, or
+	// games picked in a version that kept its own list for gaming mode.
 	Apps []AppRule `json:"apps,omitempty"`
-	// IncludeDiscord also routes Discord through the VPN.
+	// IncludeDiscord puts Discord on the list together with the games.
 	IncludeDiscord bool `json:"includeDiscord"`
 	// PauseBackground stops list refreshes, update checks and probes while
 	// connected in gaming mode.
@@ -92,8 +110,10 @@ type Settings struct {
 
 // BeforeGaming holds the settings gaming mode takes over.
 type BeforeGaming struct {
-	KillSwitch bool        `json:"killSwitch"`
-	Split      SplitTunnel `json:"split"`
+	KillSwitch bool `json:"killSwitch"`
+	// Split has programs only when they were excluded ones, or when a
+	// version with a separate gaming list wrote it.
+	Split SplitTunnel `json:"split"`
 }
 
 // DefaultSettings returns the initial settings.
@@ -160,6 +180,9 @@ func (s *Settings) Normalize() {
 			continue
 		}
 		seen[k] = true
+		if strings.HasPrefix(a.Preset, "game:") {
+			a.Preset = "games" // older versions added one game at a time
+		}
 		apps = append(apps, a)
 	}
 	s.Split.Apps = apps

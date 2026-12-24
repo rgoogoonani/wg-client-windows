@@ -2,9 +2,11 @@ import { AppWindow, FolderOpen, Gamepad2, Globe, MessageCircle, Plus, Send, Tras
 import { useEffect, useState, type ReactNode } from "react";
 import type { AppInfo, AppRule, Settings, SplitMode } from "../api/types";
 import { call } from "../api/transport";
-import { AppIcon, AppPicker, baseName, ruleKey as key, ruleLabel } from "../components/AppPicker";
-import { Empty, Glass, Segmented, Setting, Toggle } from "../components/ui";
+import { AppIcon, AppPicker, ruleLabel } from "../components/AppPicker";
+import { Empty, Glass, Modal, Segmented, Setting, Toggle } from "../components/ui";
 import { isolate, type MessageKey, t } from "../i18n";
+import { baseName, ruleKey as key } from "../lib/apps";
+import { gameForPick } from "../lib/games";
 import { act, getState, loadSettings, saveSettings, setState, toast, useStore } from "../store";
 
 const presets: { id: string; icon: ReactNode }[] = [
@@ -16,6 +18,40 @@ const presets: { id: string; icon: ReactNode }[] = [
 ];
 
 export default function AppsPage() {
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>{t("apps.title")}</h1>
+          <p>{t("apps.hint")}</p>
+        </div>
+      </div>
+      <SplitTunnel />
+    </div>
+  );
+}
+
+/** The same page as a dialog, to reach it from the home page. */
+export function SplitTunnelDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal
+      wide
+      title={t("apps.title")}
+      onClose={onClose}
+      actions={
+        <button className="btn" onClick={onClose}>
+          {t("common.close")}
+        </button>
+      }
+    >
+      <div className="modal-page">
+        <SplitTunnel />
+      </div>
+    </Modal>
+  );
+}
+
+function SplitTunnel() {
   const settings = useStore((s) => s.settings);
   const [adding, setAdding] = useState(false);
   const [icons, setIcons] = useState<Record<string, string>>({});
@@ -30,26 +66,32 @@ export default function AppsPage() {
   }, []);
   if (!settings) return null;
   const split = settings.split;
-  const chosen = new Set(split.apps.map(key));
 
   // Changes show at once and are saved in the background; each one starts
   // from the newest rules so quick clicks are not lost.
-  const save = async (patch: (cur: Settings["split"]) => Partial<Settings["split"]>) => {
+  const save = async (patch: (cur: Settings["split"]) => Partial<Settings["split"]>, more: Partial<Settings> = {}) => {
     const cur = getState().settings;
     if (!cur) return;
     const next = { ...cur.split, ...patch(cur.split) };
-    setState({ settings: { ...cur, split: next } });
-    const s = await saveSettings({ split: next });
+    setState({ settings: { ...cur, ...more, split: next } });
+    const s = await saveSettings({ split: next, ...more });
     if (!s) loadSettings();
     else if (getState().status.state === "connected") toast(t("apps.applied"), "success", 2500);
   };
-  const add = (rules: AppRule[]) =>
+  const add = (rules: AppRule[], more?: Partial<Settings>) =>
     save((cur) => {
       const apps = [...cur.apps];
       const seen = new Set(apps.map(key));
       for (const r of rules) if (!seen.has(key(r))) (apps.push(r), seen.add(key(r)));
       return { apps, mode: cur.mode === "off" ? "include" : cur.mode };
-    });
+    }, more);
+  // In gaming mode, picking a known game also picks its servers for the ping
+  // test, unless the current one's game was picked before.
+  const pick = (r: AppRule) => {
+    const cur = getState().settings;
+    const game = cur?.mode === "gaming" ? gameForPick(getState().games?.games ?? [], cur.split.apps, r, cur.gaming.gameId) : undefined;
+    add([r], cur && game ? { gaming: { ...cur.gaming, gameId: game.id, regionId: "" } } : {});
+  };
   const addPreset = async (id: string) => {
     const rules = await act<AppRule[]>("presets.get", { preset: id });
     if (rules?.length) add(rules.map((r) => ({ ...r, preset: r.preset || id })));
@@ -59,14 +101,7 @@ export default function AppsPage() {
   const presetOn = (id: string) => split.apps.some((x) => x.preset === id);
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>{t("apps.title")}</h1>
-          <p>{t("apps.hint")}</p>
-        </div>
-      </div>
-
+    <>
       <Glass className="card col">
         <Segmented<SplitMode>
           block
@@ -177,7 +212,7 @@ export default function AppsPage() {
         </Setting>
       </Glass>
 
-      {adding && <AppPicker chosen={chosen} onClose={() => setAdding(false)} onAdd={(r) => add([r])} />}
-    </div>
+      {adding && <AppPicker chosen={split.apps} onClose={() => setAdding(false)} onAdd={pick} />}
+    </>
   );
 }

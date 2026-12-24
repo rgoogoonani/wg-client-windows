@@ -727,6 +727,19 @@ html[dir="ltr"] .toasts {
   margin: 0 0 14px;
   font-size: 18px;
 }
+/* a whole page in a dialog: the title and buttons stay in view */
+.modal-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 230px);
+  overflow-y: auto;
+  padding: 2px;
+  margin: -2px;
+}
+.modal-page > .glass {
+  box-shadow: none; /* the scrolling box would cut it off */
+}
 .modal .actions {
   display: flex;
   gap: 10px;
@@ -1487,32 +1500,3 @@ html[dir="rtl"] .bar-fill {
   margin: -2px;
 }
 
-/* gaming mode: the picked game programs */
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.chip.game-app {
-  max-width: 100%;
-  padding-inline-end: 4px;
-  color: var(--ink-1);
-}
-.chip.game-app .ellipsis {
-  max-width: 220px;
-}
-.icon-btn {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--ink-3);
-  cursor: pointer;
-}
-.icon-btn:hover {
-  color: var(--ink-1);
-  background: var(--glass-hover);
-}

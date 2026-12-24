@@ -148,6 +148,7 @@ func New(opts Options) (*Core, error) {
 	c.registerMonitorMethods()
 	c.registerModeMethods()
 	c.registerUpdateMethods()
+	c.upgradeGaming()
 	c.Manager.OnFailed = c.onFailed
 	c.subs = newSubscriptionUpdater(c)
 	c.stopLoops = make(chan struct{})
@@ -611,6 +612,7 @@ func (c *Core) registerMethods() {
 				if err := json.Unmarshal(b, &next); err != nil {
 					return rpcErr("bad_request", "invalid settings: %v", err)
 				}
+				next.Split.LastMode = s.Split.AppsFor()
 				splitEdited(*s, &next)
 				*s = next
 				return nil
