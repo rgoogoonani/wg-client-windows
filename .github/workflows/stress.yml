@@ -1,0 +1,63 @@
+name: Stress
+
+# Temporary: looks for the silent end of the internal/service tests on Windows.
+on:
+  push:
+    branches: ["claude/project-thread-5sjjmg"]
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          go test -c -o svc.test.exe ./internal/service
+          go test -c -o ovpn.test.exe ./internal/tunnel/ovpn
+      - name: Repeat
+        shell: pwsh
+        run: |
+          # As in CI, other packages run at the same time.
+          $bad = 0
+          $end = (Get-Date).AddMinutes(10)
+          $jobs = 1..2 | ForEach-Object {
+            Start-Job -ArgumentList $_, $PWD.Path, $end -ScriptBlock {
+              param($n, $dir, $end)
+              Set-Location "$dir\internal\tunnel\ovpn"
+              while ((Get-Date) -lt $end) {
+                & "$dir\ovpn.test.exe" "-test.count=1" *> "$dir\ovpn-$n.txt"
+                if ($LASTEXITCODE -ne 0) { "ovpn exit 0x{0:x8}" -f $LASTEXITCODE; Get-Content "$dir\ovpn-$n.txt" -Tail 30 }
+              }
+            }
+          }
+          Push-Location internal\service
+          for ($i = 1; (Get-Date) -lt $end; $i++) {
+            $env:GOTRACEBACK = "all"
+            & ..\..\svc.test.exe "-test.v" "-test.count=1" *> out.txt
+            $code = $LASTEXITCODE
+            if ($code -ne 0) {
+              $bad++
+              "run ${i}: exit 0x{0:x8} ($code)" -f $code
+              Select-String -Path out.txt -Pattern "--- FAIL|panic|fatal error|Exception" | Select-Object -First 20 | Out-Host
+              Get-Content out.txt -Tail 40
+            }
+          }
+          Pop-Location
+          "runs: $($i - 1), failed: $bad"
+          $jobs | Wait-Job | Receive-Job
+          Get-WinEvent -FilterHashtable @{LogName="Application"; ProviderName="Application Error","Windows Error Reporting"} -MaxEvents 10 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+          if ($bad) { exit 1 }
