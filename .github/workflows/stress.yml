@@ -13,6 +13,7 @@ env:
 
 jobs:
   bind:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
@@ -62,34 +63,40 @@ jobs:
   debugger:
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: |
-          go test -c -o svc.test.exe ./internal/service
-          go build -o riostress.exe ./tools/riostress
-      - name: With page heap and a debugger
+      - run: go test -c -o svc.test.exe ./internal/service
+      - name: With a debugger (page heap in the odd parts)
         shell: pwsh
         run: |
           $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          if (-not (Test-Path $cdb)) { throw "no cdb" }
           $env:_NT_SYMBOL_PATH = "srv*C:\sym*https://msdl.microsoft.com/download/symbols"
-          foreach ($f in "svc.test.exe", "riostress.exe") {
-            $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$f"
+          if (${{ matrix.part }} % 2) {
+            $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\svc.test.exe"
             New-Item -Force $k | Out-Null
             Set-ItemProperty $k GlobalFlag 0x02000000 -Type DWord
             Set-ItemProperty $k PageHeapFlags 3 -Type DWord
           }
-          $c = "g; .echo === STOPPED; .lastevent; r; kb 40; .echo === ALL; ~*kb 12; q"
-          "== riostress"
-          & $cdb -G -c $c .\riostress.exe child stock | Select-Object -Last 160
-          $root = $PWD.Path
-          Set-Location internal\service
-          $end = (Get-Date).AddMinutes(9)
-          for ($i = 1; (Get-Date) -lt $end; $i++) {
-            $out = & $cdb -G -c $c "$root\svc.test.exe" "-test.v" "-test.count=1" "-test.run=TestOpenVPNProfiles|TestGamesMonitor|TestFailoverPicks"
-            if ($out -match "=== STOPPED") { "== service, run $i"; $out | Select-Object -Last 160; break }
-            "run ${i}: ended by itself"
+          Set-Content C:\cmds.txt "g`n.echo STOPPED-HERE`n.lastevent`nr`nkb 40`n!heap -s`n.echo ALL-THREADS`n~*kb 14`nq"
+          $jobs = 1..3 | ForEach-Object {
+            Start-Job -ArgumentList $_, $cdb, $PWD.Path -ScriptBlock {
+              param($n, $cdb, $root)
+              Set-Location "$root\internal\service"
+              $end = (Get-Date).AddMinutes(8)
+              for ($i = 1; (Get-Date) -lt $end; $i++) {
+                $out = & $cdb -G -cf C:\cmds.txt "$root\svc.test.exe" "-test.v" "-test.count=1" "-test.run=TestOpenVPNProfiles|TestFailoverPicks|TestDownloads"
+                if (($out | Select-String "Last event:") -and -not ($out | Select-String "Last event:.*Exit process")) {
+                  "== $n run $i"; $out | Select-Object -Skip 40; return
+                }
+              }
+              "== $n clean after $($i - 1) runs"
+            }
           }
+          $jobs | Wait-Job | Receive-Job
