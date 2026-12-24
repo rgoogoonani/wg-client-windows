@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { AppInfo, AppRule, Settings, SplitMode } from "../api/types";
 import { call } from "../api/transport";
 import { AppIcon, AppPicker, ruleLabel } from "../components/AppPicker";
-import { Empty, Glass, Segmented, Setting, Toggle } from "../components/ui";
+import { Empty, Glass, Modal, Segmented, Setting, Toggle } from "../components/ui";
 import { isolate, type MessageKey, t } from "../i18n";
 import { baseName, ruleKey as key } from "../lib/apps";
 import { gameForPick } from "../lib/games";
@@ -18,6 +18,40 @@ const presets: { id: string; icon: ReactNode }[] = [
 ];
 
 export default function AppsPage() {
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>{t("apps.title")}</h1>
+          <p>{t("apps.hint")}</p>
+        </div>
+      </div>
+      <SplitTunnel />
+    </div>
+  );
+}
+
+/** The same page as a dialog, to reach it from the home page. */
+export function SplitTunnelDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal
+      wide
+      title={t("apps.title")}
+      onClose={onClose}
+      actions={
+        <button className="btn" onClick={onClose}>
+          {t("common.close")}
+        </button>
+      }
+    >
+      <div className="modal-page">
+        <SplitTunnel />
+      </div>
+    </Modal>
+  );
+}
+
+function SplitTunnel() {
   const settings = useStore((s) => s.settings);
   const [adding, setAdding] = useState(false);
   const [icons, setIcons] = useState<Record<string, string>>({});
@@ -67,14 +101,7 @@ export default function AppsPage() {
   const presetOn = (id: string) => split.apps.some((x) => x.preset === id);
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>{t("apps.title")}</h1>
-          <p>{t("apps.hint")}</p>
-        </div>
-      </div>
-
+    <>
       <Glass className="card col">
         <Segmented<SplitMode>
           block
@@ -186,6 +213,6 @@ export default function AppsPage() {
       </Glass>
 
       {adding && <AppPicker chosen={split.apps} onClose={() => setAdding(false)} onAdd={pick} />}
-    </div>
+    </>
   );
 }

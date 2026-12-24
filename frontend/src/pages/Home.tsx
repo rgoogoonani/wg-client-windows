@@ -7,7 +7,8 @@ import { ImportDialog } from "../components/Dialogs";
 import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, avatarStyle, initials } from "../components/ui";
 import { errorText, isolate, lang, local, t } from "../i18n";
 import { axisUnit, bytesParts, duration, ms as fmtMs, rate, rateParts, tick } from "../lib/format";
-import { act, connect, disconnect, findBestForGame, getState, go, saveSettings, setState, smartConnect, useStore } from "../store";
+import { act, connect, disconnect, findBestForGame, getState, saveSettings, setState, smartConnect, useStore } from "../store";
+import { SplitTunnelDialog } from "./Apps";
 
 function ConnectOrb() {
   const status = useStore((s) => s.status);
@@ -191,7 +192,7 @@ function SelectedProfile() {
   );
 }
 
-function ModeCard() {
+function ModeCard({ onPickApps }: { onPickApps: () => void }) {
   const settings = useStore((s) => s.settings);
   const games = useStore((s) => s.games);
   if (!settings) return null;
@@ -221,6 +222,10 @@ function ModeCard() {
       <div className="muted small">{t(mode === "gaming" ? "mode.gamingHint" : mode === "everyday" ? "mode.everydayHint" : "mode.customHint")}</div>
       {mode === "gaming" && games && (
         <div className="col">
+          <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={onPickApps}>
+            <Plus size={15} />
+            {t("mode.pickGames")}
+          </button>
           <div className="grid-2" style={{ gap: 10 }}>
             <label className="col" style={{ gap: 4 }}>
               <span className="small muted">{t("mode.pickGame")}</span>
@@ -293,7 +298,7 @@ function SpeedCard() {
   );
 }
 
-function InfoChips() {
+function InfoChips({ onPickApps }: { onPickApps: () => void }) {
   const status = useStore((s) => s.status);
   const settings = useStore((s) => s.settings);
   if (!settings) return null;
@@ -309,7 +314,7 @@ function InfoChips() {
   const { mode, apps } = settings.split;
   if (mode !== "off")
     chips.push(
-      <button key="s" className="chip click" title={t("nav.apps")} onClick={() => go("apps")}>
+      <button key="s" className="chip click" title={t("nav.apps")} onClick={onPickApps}>
         <Shapes size={13} />
         {t(mode === "exclude" ? "home.split.except" : apps.length ? "home.split.on" : "home.split.none")}
       </button>,
@@ -330,6 +335,7 @@ export default function HomePage() {
   const status = useStore((s) => s.status);
   const smart = useStore((s) => s.smart);
   const [adding, setAdding] = useState(false);
+  const [pickingApps, setPickingApps] = useState(false);
   if (!profiles.length) {
     return (
       <div className="page">
@@ -364,13 +370,14 @@ export default function HomePage() {
             </button>
           )}
         </Glass>
-        <InfoChips />
+        <InfoChips onPickApps={() => setPickingApps(true)} />
       </div>
       <div className="col" style={{ gap: 14 }}>
         <SelectedProfile />
-        <ModeCard />
+        <ModeCard onPickApps={() => setPickingApps(true)} />
         <SpeedCard />
       </div>
+      {pickingApps && <SplitTunnelDialog onClose={() => setPickingApps(false)} />}
     </div>
   );
 }

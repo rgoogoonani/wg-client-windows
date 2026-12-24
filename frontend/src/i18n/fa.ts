@@ -51,6 +51,7 @@ export const fa: Record<MessageKey, string> = {
   "mode.everydayHint": "همه برنامه‌ها با VPN؛ سایت‌های ایرانی مستقیم.",
   "mode.gamingHint": "فقط برنامه‌های انتخاب‌شده با VPN، با کمترین پینگ.",
   "mode.customHint": "تنظیمات خودتان.",
+  "mode.pickGames": "انتخاب بازی",
   "mode.pickGame": "سرور تست پینگ",
   "mode.region": "منطقه سرور",
   "mode.anyRegion": "بهترین منطقه",

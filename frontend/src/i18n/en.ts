@@ -48,6 +48,7 @@ export const en = {
   "mode.everydayHint": "All apps via VPN; Iranian sites direct.",
   "mode.gamingHint": "Only the selected apps via VPN, with the lowest ping.",
   "mode.customHint": "Your own settings.",
+  "mode.pickGames": "Choose games",
   "mode.pickGame": "Ping test server",
   "mode.region": "Server region",
   "mode.anyRegion": "Best region",
