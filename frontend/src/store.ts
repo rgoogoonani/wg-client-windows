@@ -193,7 +193,7 @@ export async function loadSettings() {
 
 /** Go encodes empty lists as null; the UI always gets arrays. */
 function normalizeSettings(s: Settings): Settings {
-  return { ...s, customDns: s.customDns ?? [], split: { ...s.split, apps: s.split?.apps ?? [] }, gaming: s.gaming ?? { includeDiscord: true, pauseBackground: true, quietNotifications: true } };
+  return { ...s, customDns: s.customDns ?? [], split: { ...s.split, apps: s.split?.apps ?? [] }, gaming: s.gaming ?? { pauseBackground: true, quietNotifications: true } };
 }
 
 export function normalizeGames(g: GamesInfo | null): GamesInfo | null {

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -182,27 +184,141 @@ func TestMonitorCanBeRestartedAnyTime(t *testing.T) {
 	h.core.stopMonitor(true)
 }
 
-// Gaming mode takes over the split tunnel and the kill switch; leaving it
-// brings the user's own back.
-func TestGamingModeGivesSettingsBack(t *testing.T) {
-	h := newGameHarness(t)
-	var st store.Settings
-	h.call(t, "settings.set", map[string]any{"killSwitch": true, "split": map[string]any{"mode": "off", "apps": []map[string]string{{"kind": "name", "value": "bank.exe"}}, "bypassIranIps": true}}, &st)
-	gaming := map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": "testgame"}}
-	h.call(t, "mode.apply", gaming, &st)
-	h.call(t, "mode.apply", gaming, &st) // changing the game is not entering again
-	if st.KillSwitch || st.Split.Mode != store.SplitInclude {
-		t.Fatalf("gaming: %+v", st)
+func appNames(rules []store.AppRule) string {
+	var names []string
+	for _, r := range rules {
+		names = append(names, r.Value)
 	}
-	h.call(t, "mode.apply", map[string]any{"mode": "everyday"}, nil)
-	st = h.core.Settings.Get()
-	if !st.KillSwitch || len(st.Split.Apps) != 1 || st.Split.Apps[0].Value != "bank.exe" || st.BeforeGaming != nil {
-		t.Fatalf("after gaming: %+v", st)
+	return strings.Join(names, " ")
+}
+
+const discordApps = "Discord.exe DiscordPTB.exe DiscordCanary.exe"
+
+// modeHarness changes modes and split tunnel rules the way the UI does.
+type modeHarness struct {
+	*harness
+	t *testing.T
+}
+
+func (h modeHarness) apply(mode string) store.Settings {
+	h.t.Helper()
+	g := h.core.Settings.Get().Gaming
+	g.GameID = "testgame"
+	h.call(h.t, "mode.apply", map[string]any{"mode": mode, "gaming": g}, nil)
+	return h.core.Settings.Get()
+}
+
+func (h modeHarness) split(mode string, apps ...string) store.Settings {
+	h.t.Helper()
+	s := h.core.Settings.Get().Split
+	s.Mode, s.Apps = mode, nil
+	for _, a := range apps {
+		s.Apps = append(s.Apps, store.AppRule{Kind: "name", Value: a})
+	}
+	h.call(h.t, "settings.set", map[string]any{"split": s}, nil)
+	return h.core.Settings.Get()
+}
+
+// There is one list of selected programs: gaming mode uses it, and nothing
+// but the split tunnel page changes it.
+func TestGamingModeSharesTheProgramList(t *testing.T) {
+	h := modeHarness{newGameHarness(t), t}
+	h.split("include", "Telegram.exe")
+	h.call(t, "settings.set", map[string]any{"killSwitch": true}, nil)
+
+	st := h.apply("gaming") // the first time adds the games and Discord
+	if got := appNames(st.Split.Apps); got != "Telegram.exe test.exe "+discordApps || st.Split.Mode != store.SplitInclude || st.KillSwitch {
+		t.Fatalf("gaming: %s, %+v", got, st)
+	}
+	own := h.split("include", "Telegram.exe", "mygame.exe").Split
+	own.BypassIranIPs = !own.BypassIranIPs
+	h.call(t, "settings.set", map[string]any{"split": own}, nil)
+	st = h.apply("gaming") // another game for the ping test
+	if got := appNames(st.Split.Apps); got != "Telegram.exe mygame.exe" || st.Split.BypassIranIPs != own.BypassIranIPs {
+		t.Fatalf("after another test game: %s, %+v", got, st.Split)
+	}
+	st = h.apply("everyday")
+	if got := appNames(st.Split.Apps); got != "Telegram.exe mygame.exe" || st.Split.Mode != store.SplitOff || !st.KillSwitch || st.BeforeGaming != nil {
+		t.Fatalf("after gaming: %s, %+v", got, st)
+	}
+	if got := appNames(h.apply("gaming").Split.Apps); got != "Telegram.exe mygame.exe" {
+		t.Fatalf("gaming again: %s", got)
+	}
+	// With nothing selected gaming mode would do nothing.
+	h.split("include")
+	h.apply("everyday")
+	if got := appNames(h.apply("gaming").Split.Apps); got != "test.exe "+discordApps {
+		t.Fatalf("gaming with an empty list: %s", got)
+	}
+}
+
+// Programs kept out of the VPN must not be the ones gaming mode sends
+// through it.
+func TestGamingModeKeepsExcludedProgramsOut(t *testing.T) {
+	h := modeHarness{newGameHarness(t), t}
+	h.split("exclude", "bank.exe")
+	if got := appNames(h.apply("gaming").Split.Apps); got != "test.exe "+discordApps {
+		t.Fatalf("gaming: %s", got)
+	}
+	h.split("include", "mygame.exe")
+	st := h.apply("custom")
+	if got := appNames(st.Split.Apps); got != "bank.exe" || st.Split.Mode != store.SplitExclude {
+		t.Fatalf("after gaming: %s, %+v", got, st)
+	}
+	st = h.apply("everyday") // the list is not in use now, but still means the same
+	if got := appNames(st.Split.Apps); got != "bank.exe" || st.Split.Mode != store.SplitOff {
+		t.Fatalf("everyday: %s, %+v", got, st)
+	}
+	if got := appNames(h.apply("gaming").Split.Apps); got != "mygame.exe" {
+		t.Fatalf("gaming again: %s", got)
+	}
+	if got := appNames(h.apply("everyday").Split.Apps); got != "bank.exe" {
+		t.Fatalf("everyday again: %s", got)
+	}
+}
+
+// Up to 1.0.0-beta.5 gaming mode had its own list, picked on the home page.
+func TestSettingsOfSeparateGamingListAreJoined(t *testing.T) {
+	start := func(settings string) modeHarness {
+		dir := t.TempDir()
+		for name, content := range map[string]string{"settings.json": settings, "cache/game-servers.json": testGames} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return modeHarness{newHarnessWith(t, dir, Options{}), t}
+	}
+	const picked = `"apps":[{"kind":"exe","value":"C:\\g\\my.exe","label":"My"}]`
+
+	// Updated while in gaming mode, with one game of the list routed and
+	// Discord removed on the apps page.
+	h := start(`{"mode":"gaming","gaming":{"gameId":"testgame","includeDiscord":true,` + picked + `},
+		"split":{"mode":"include","apps":[{"kind":"exe","value":"C:\\g\\my.exe","label":"My"},{"kind":"name","value":"old.exe","preset":"game:old"}]},
+		"beforeGaming":{"killSwitch":true,"split":{"mode":"include","apps":[{"kind":"name","value":"Telegram.exe"}]}}}`)
+	st := h.core.Settings.Get()
+	if got := appNames(st.Split.Apps); got != `C:\g\my.exe old.exe test.exe` || st.Split.Apps[1].Preset != "games" {
+		t.Fatalf("in gaming mode: %s, %+v", got, st)
+	}
+	st = h.apply("everyday")
+	if got := appNames(st.Split.Apps); got != `C:\g\my.exe old.exe test.exe Telegram.exe` || !st.KillSwitch {
+		t.Fatalf("after gaming: %s, %+v", got, st)
+	}
+
+	// Updated in everyday mode, with a game picked earlier.
+	h = start(`{"mode":"everyday","gaming":{"gameId":"testgame","includeDiscord":false,` + picked + `},"split":{"mode":"off","apps":[{"kind":"name","value":"Telegram.exe"}]}}`)
+	if got := appNames(h.core.Settings.Get().Split.Apps); got != "Telegram.exe" {
+		t.Fatalf("everyday: %s", got)
+	}
+	if got := appNames(h.apply("gaming").Split.Apps); got != `Telegram.exe C:\g\my.exe test.exe` {
+		t.Fatalf("gaming: %s", got)
 	}
 }
 
 // The mode on the home page must not promise what the user changed on the
-// apps page.
+// split tunnel page.
 func TestOwnSplitRulesLeaveTheMode(t *testing.T) {
 	h := newGameHarness(t)
 	var st store.Settings

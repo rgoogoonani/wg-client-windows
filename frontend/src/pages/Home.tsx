@@ -1,15 +1,13 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, KeyRound, Plus, Power, ShieldAlert, ShieldCheck, Sparkles, Sun, Database, Trophy, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Clock, Gamepad2, Globe2, KeyRound, Plus, Power, Shapes, ShieldAlert, ShieldCheck, Sparkles, Sun, Database, Trophy } from "lucide-react";
 import { useState } from "react";
-import type { AppRule, Game, Profile, Settings } from "../api/types";
-import { AppPicker, ruleKey, ruleLabel } from "../components/AppPicker";
+import type { Game, Profile, Settings } from "../api/types";
 import { UpdateCard } from "../components/Update";
 import { LineChart, Legend } from "../components/Chart";
 import { ImportDialog } from "../components/Dialogs";
-import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, Toggle, avatarStyle, initials } from "../components/ui";
+import { Empty, Glass, GradeBadge, LevelDot, Modal, ProtoBadge, Segmented, Spinner, avatarStyle, initials } from "../components/ui";
 import { errorText, isolate, lang, local, t } from "../i18n";
 import { axisUnit, bytesParts, duration, ms as fmtMs, rate, rateParts, tick } from "../lib/format";
-import { gameOfRule } from "../lib/games";
-import { act, connect, disconnect, findBestForGame, getState, saveSettings, setState, smartConnect, useStore } from "../store";
+import { act, connect, disconnect, findBestForGame, getState, go, saveSettings, setState, smartConnect, useStore } from "../store";
 
 function ConnectOrb() {
   const status = useStore((s) => s.status);
@@ -196,7 +194,6 @@ function SelectedProfile() {
 function ModeCard() {
   const settings = useStore((s) => s.settings);
   const games = useStore((s) => s.games);
-  const [pickingApp, setPickingApp] = useState(false);
   if (!settings) return null;
   const mode = settings.mode;
   const g = settings.gaming;
@@ -209,17 +206,6 @@ function ModeCard() {
     }
     act("mode.apply", { mode: m, gaming });
   };
-  const gameApps = g.apps ?? [];
-  const addApp = (r: AppRule) => {
-    const apps = [...gameApps, r];
-    const gameOf = (rule: AppRule) => gameOfRule(games?.games ?? [], rule);
-    // A program the game list knows also picks that game's servers for the
-    // ping test, unless the current test game is still among the picks.
-    const known = gameOf(r);
-    const keep = apps.some((x) => gameOf(x)?.id === g.gameId);
-    apply("gaming", { ...g, apps, ...(known && !keep ? { gameId: known.id, regionId: "" } : {}) });
-  };
-  const removeApp = (r: AppRule) => apply("gaming", { ...g, apps: gameApps.filter((x) => ruleKey(x) !== ruleKey(r)) });
   return (
     <Glass className="mode-card">
       <Segmented
@@ -235,28 +221,6 @@ function ModeCard() {
       <div className="muted small">{t(mode === "gaming" ? "mode.gamingHint" : mode === "everyday" ? "mode.everydayHint" : "mode.customHint")}</div>
       {mode === "gaming" && games && (
         <div className="col">
-          <div className="col" style={{ gap: 6 }}>
-            <span className="small muted">{t("mode.gameApps")}</span>
-            {gameApps.length === 0 ? (
-              <div className="muted small">{t("mode.noGameApps")}</div>
-            ) : (
-              <div className="chips">
-                {gameApps.map((r) => (
-                  <span key={ruleKey(r)} className="chip game-app">
-                    <Gamepad2 size={14} />
-                    <span className="ellipsis">{isolate(ruleLabel(r))}</span>
-                    <button className="icon-btn" title={t("apps.remove")} aria-label={t("apps.remove")} onClick={() => removeApp(r)}>
-                      <X size={13} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setPickingApp(true)}>
-              <Plus size={15} />
-              {t("mode.pickGameApp")}
-            </button>
-          </div>
           <div className="grid-2" style={{ gap: 10 }}>
             <label className="col" style={{ gap: 4 }}>
               <span className="small muted">{t("mode.pickGame")}</span>
@@ -280,25 +244,11 @@ function ModeCard() {
               </select>
             </label>
           </div>
-          <div className="row">
-            <span style={{ flex: 1 }}>{t("mode.includeDiscord")}</span>
-            <Toggle on={g.includeDiscord} onChange={(v) => apply("gaming", { ...g, includeDiscord: v })} />
-          </div>
           <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={findBestForGame}>
             <Trophy size={15} />
             {t("mode.findBest")}
           </button>
         </div>
-      )}
-      {pickingApp && (
-        <AppPicker
-          title={t("mode.pickGameApp")}
-          initialTab="installed"
-          single
-          chosen={new Set(gameApps.map(ruleKey))}
-          onAdd={addApp}
-          onClose={() => setPickingApp(false)}
-        />
       )}
     </Glass>
   );
@@ -356,8 +306,14 @@ function InfoChips() {
         {status.country && <b>{status.country}</b>}
       </span>,
     );
-  if (settings.split.mode === "include") chips.push(<span key="s" className="chip">{t("home.split.on")}</span>);
-  if (settings.split.mode === "exclude") chips.push(<span key="s" className="chip">{t("home.split.except")}</span>);
+  const { mode, apps } = settings.split;
+  if (mode !== "off")
+    chips.push(
+      <button key="s" className="chip click" title={t("nav.apps")} onClick={() => go("apps")}>
+        <Shapes size={13} />
+        {t(mode === "exclude" ? "home.split.except" : apps.length ? "home.split.on" : "home.split.none")}
+      </button>,
+    );
   if (settings.split.bypassIranDomains || settings.split.bypassIranIps) chips.push(<span key="ir" className="chip">{t("home.iranDirect")}</span>);
   if (settings.killSwitch)
     chips.push(

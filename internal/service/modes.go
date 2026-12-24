@@ -3,9 +3,9 @@ package service
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 
-	"github.com/rgoogoonani/wg-client-windows/internal/gameping"
 	"github.com/rgoogoonani/wg-client-windows/internal/store"
 )
 
@@ -22,32 +22,23 @@ var Presets = map[string][]string{
 
 // presetApps expands a preset into split tunnel rules.
 func (c *Core) presetApps(preset string) []store.AppRule {
-	names := append([]string(nil), Presets[preset]...)
+	rules := rulesFor(preset, Presets[preset])
 	if preset == "games" {
-		for _, g := range c.games.catalog.Info().Games {
-			if g.Processes != nil {
-				names = append(names, g.Processes.Windows...)
-			}
-		}
+		rules = append(rules, c.gameApps()...)
 	}
-	return rulesFor(preset, names)
+	return rules
 }
 
-// gamingApps keeps the user's game programs: whole paths of programs or
-// folders, or file names, without duplicates.
-func gamingApps(in []store.AppRule) []store.AppRule {
-	seen := map[string]bool{}
-	var out []store.AppRule
-	for _, r := range in {
-		v := strings.TrimSpace(r.Value)
-		k := r.Kind + ":" + strings.ToLower(v)
-		if v == "" || seen[k] || (r.Kind != "exe" && r.Kind != "folder" && r.Kind != "name") {
-			continue
+// gameApps are the programs of every game on the shared list, without the
+// launchers: those also download games, which need not use the VPN.
+func (c *Core) gameApps() []store.AppRule {
+	var names []string
+	for _, g := range c.games.catalog.Info().Games {
+		if g.Processes != nil {
+			names = append(names, g.Processes.Windows...)
 		}
-		seen[k] = true
-		out = append(out, store.AppRule{Kind: r.Kind, Value: v, Label: r.Label})
 	}
-	return out
+	return rulesFor("games", names)
 }
 
 func rulesFor(preset string, names []string) []store.AppRule {
@@ -70,41 +61,62 @@ type ModeParams struct {
 	Gaming *store.Gaming `json:"gaming"`
 }
 
-// applyGaming sends only the game (and Discord) through the VPN.
-func applyGaming(s *store.Settings, game gameping.Game) error {
-	picked := gamingApps(s.Gaming.Apps)
-	s.Gaming.Apps = picked
-	if s.Gaming.GameID == "" && len(picked) == 0 {
-		return rpcErr("bad_request", "choose a game first")
-	}
-	apps := append([]store.AppRule(nil), picked...)
-	if s.Gaming.GameID != "" && game.Processes != nil {
-		apps = append(apps, rulesFor("game:"+game.ID, game.Processes.Windows)...)
-	}
-	if s.Mode != store.ModeGaming {
-		s.BeforeGaming = &store.BeforeGaming{KillSwitch: s.KillSwitch, Split: s.Split}
-	}
-	s.Mode = store.ModeGaming
-	if len(apps) > 0 {
-		if s.Gaming.IncludeDiscord {
-			apps = append(apps, rulesFor("discord", Presets["discord"])...)
+// applyGaming sends only the selected programs through the VPN. The list is
+// the one of the split tunnel page; the first time, the known games and
+// Discord are put on it.
+func (c *Core) applyGaming(s *store.Settings) {
+	entering := s.Mode != store.ModeGaming
+	apps := s.Split.Apps
+	if entering {
+		before := store.BeforeGaming{KillSwitch: s.KillSwitch, Split: s.Split}
+		if s.Split.AppsFor() == store.SplitExclude {
+			apps = nil // these stay out of the VPN and come back afterwards
+		} else {
+			before.Split.Apps = nil
 		}
-		s.Split = store.SplitTunnel{Mode: store.SplitInclude, Apps: apps}
-	} else {
-		// No known program: route everything but keep Iranian sites direct.
-		s.Split = store.SplitTunnel{Mode: store.SplitOff, BypassIranDomains: true, BypassIranIPs: true}
+		s.BeforeGaming = &before
+		s.Split = store.SplitTunnel{} // Iranian addresses too, for these programs
+		apps = append(apps, s.Gaming.Apps...)
 	}
+	start := !s.Gaming.ListStarted || entering && len(apps) == 0
+	if start || slices.ContainsFunc(apps, func(r store.AppRule) bool { return r.Preset == "games" }) {
+		apps = append(apps, c.gameApps()...) // also games that are new on the list
+	}
+	if start && entering && s.Gaming.IncludeDiscord {
+		apps = append(apps, c.presetApps("discord")...)
+	}
+	s.Gaming.Apps, s.Gaming.ListStarted = nil, true
+	s.Mode = store.ModeGaming
+	s.Split.Mode, s.Split.Apps = store.SplitInclude, apps
 	// Blocking all other traffic would cut the game's own launcher and
 	// voice chat; the kill switch stays off in gaming mode.
 	s.KillSwitch = false
 	s.AutoReconnect = true
-	return nil
 }
 
-// leaveGaming brings back what gaming mode had replaced.
+// upgradeGaming brings gaming mode of a version with its own list of games to
+// the one list: the game chosen for the ping test no longer changes what uses
+// the VPN, so every known game has to be on it.
+func (c *Core) upgradeGaming() {
+	if s := c.Settings.Get(); s.Mode != store.ModeGaming || s.Gaming.ListStarted {
+		return
+	}
+	if _, err := c.Settings.Update(c.applyGaming); err != nil {
+		c.Log.Logf("settings of gaming mode: %v", err)
+	}
+}
+
+// leaveGaming brings back what gaming mode had replaced. The selected
+// programs stay as they are, unless they had replaced excluded ones.
 func leaveGaming(s *store.Settings) {
 	if b := s.BeforeGaming; b != nil && s.Mode == store.ModeGaming {
+		apps := s.Split.Apps
 		s.KillSwitch, s.Split = b.KillSwitch, b.Split
+		if b.Split.AppsFor() == store.SplitExclude {
+			s.Gaming.Apps = apps
+		} else {
+			s.Split.Apps = append(apps, b.Split.Apps...)
+		}
 	}
 	s.BeforeGaming = nil
 }
@@ -122,7 +134,7 @@ func splitEdited(old store.Settings, s *store.Settings) {
 		}
 	case store.ModeGaming:
 		if s.Split.Mode == store.SplitInclude {
-			return // more or fewer programs next to the game
+			return // the list is the user's
 		}
 		if s.BeforeGaming != nil {
 			s.KillSwitch = s.BeforeGaming.KillSwitch
@@ -135,18 +147,9 @@ func splitEdited(old store.Settings, s *store.Settings) {
 func (c *Core) applyMode(ctx context.Context, p ModeParams) (store.Settings, error) {
 	// The list of game servers may have to be downloaded: do that before
 	// touching the settings.
-	var game gameping.Game
-	if p.Mode == store.ModeGaming {
-		id := c.Settings.Get().Gaming.GameID
-		if p.Gaming != nil {
-			id = p.Gaming.GameID
-		}
-		if id != "" {
-			g, err := c.games.catalog.Game(ctx, id)
-			if err != nil {
-				return store.Settings{}, rpcErr("not_found", "%v", err)
-			}
-			game = g
+	if p.Mode == store.ModeGaming && p.Gaming != nil && p.Gaming.GameID != "" {
+		if _, err := c.games.catalog.Game(ctx, p.Gaming.GameID); err != nil {
+			return store.Settings{}, rpcErr("not_found", "%v", err)
 		}
 	}
 	return c.changeSettings(func(s *store.Settings) error {
@@ -154,7 +157,7 @@ func (c *Core) applyMode(ctx context.Context, p ModeParams) (store.Settings, err
 		case store.ModeEveryday:
 			leaveGaming(s)
 			s.Mode = store.ModeEveryday
-			s.Split = store.SplitTunnel{Mode: store.SplitOff, Apps: s.Split.Apps, BypassIranDomains: true, BypassIranIPs: true}
+			s.Split = store.SplitTunnel{Mode: store.SplitOff, Apps: s.Split.Apps, LastMode: s.Split.AppsFor(), BypassIranDomains: true, BypassIranIPs: true}
 			// The kill switch stays a separate choice: with failover a dead
 			// config is replaced quickly, and beginners read a blocked
 			// connection as "the internet is broken".
@@ -163,9 +166,11 @@ func (c *Core) applyMode(ctx context.Context, p ModeParams) (store.Settings, err
 			s.Failover = true
 		case store.ModeGaming:
 			if p.Gaming != nil {
-				s.Gaming = *p.Gaming
+				g := *p.Gaming
+				g.Apps, g.ListStarted = s.Gaming.Apps, s.Gaming.ListStarted
+				s.Gaming = g
 			}
-			return applyGaming(s, game)
+			c.applyGaming(s)
 		case store.ModeCustom:
 			leaveGaming(s)
 			s.Mode = store.ModeCustom

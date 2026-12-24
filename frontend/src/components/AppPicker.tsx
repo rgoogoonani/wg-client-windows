@@ -3,14 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { AppInfo, AppRule } from "../api/types";
 import { call, inWails } from "../api/transport";
 import { isolate, t } from "../i18n";
+import { baseName, isChosen } from "../lib/apps";
 import { act } from "../store";
 import { Modal, Segmented, Spinner } from "./ui";
-
-export const ruleKey = (r: AppRule) => `${r.kind}:${r.value.toLowerCase()}`;
-
-export function baseName(path: string) {
-  return path.split(/[\\/]/).pop() ?? path;
-}
 
 export function ruleLabel(r: AppRule) {
   if (r.label) return r.label;
@@ -33,22 +28,13 @@ export function AppPicker({
   onAdd,
   onClose,
   chosen,
-  title,
-  initialTab = "running",
-  folders = true,
-  single = false,
 }: {
   onAdd: (r: AppRule) => void;
   onClose: () => void;
-  chosen: Set<string>;
-  title?: string;
-  initialTab?: "running" | "installed";
-  folders?: boolean;
-  /** Close after the first pick. */
-  single?: boolean;
+  chosen: AppRule[];
 }) {
   const [apps, setApps] = useState<AppInfo[] | null>(null);
-  const [tab, setTab] = useState<"running" | "installed">(initialTab);
+  const [tab, setTab] = useState<"running" | "installed">("running");
   const [q, setQ] = useState("");
   useEffect(() => {
     call<AppInfo[]>("ui.apps")
@@ -72,18 +58,16 @@ export function AppPicker({
   return (
     <Modal
       wide
-      title={title ?? t("apps.add")}
+      title={t("apps.add")}
       onClose={onClose}
       actions={
         <>
           {inWails && (
             <>
-              {folders && (
-                <button className="btn" onClick={() => browse("folder")}>
-                  <FolderOpen size={15} />
-                  {t("apps.addFolder")}
-                </button>
-              )}
+              <button className="btn" onClick={() => browse("folder")}>
+                <FolderOpen size={15} />
+                {t("apps.addFolder")}
+              </button>
               <button className="btn" onClick={() => browse("exe")}>
                 <Search size={15} />
                 {t("apps.browse")}
@@ -123,7 +107,7 @@ export function AppPicker({
         ) : (
           list.map((a) => {
             const rule: AppRule = { kind: a.kind ?? "exe", value: a.path, label: a.name };
-            const has = chosen.has(ruleKey(rule));
+            const has = isChosen(chosen, rule);
             return (
               <div key={a.path} className="item compact">
                 <AppIcon icon={a.icon} />
@@ -131,14 +115,7 @@ export function AppPicker({
                   <div className="title ellipsis">{isolate(a.name)}</div>
                   <div className="meta ltr ellipsis">{a.path}</div>
                 </div>
-                <button
-                  className="btn sm"
-                  disabled={has}
-                  onClick={() => {
-                    onAdd(rule);
-                    if (single) onClose();
-                  }}
-                >
+                <button className="btn sm" disabled={has} onClick={() => onAdd(rule)}>
                   {has ? t("apps.added") : <Plus size={14} />}
                 </button>
               </div>

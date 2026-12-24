@@ -138,18 +138,14 @@ func TestGamesMonitorAndModes(t *testing.T) {
 	}
 	h.call(t, "monitor.stop", nil, nil)
 
-	// Gaming mode routes only the game and Discord through the VPN.
+	// Gaming mode routes only the games and Discord through the VPN.
 	var st store.Settings
 	h.call(t, "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": "testgame", "regionId": "r1", "includeDiscord": true, "pauseBackground": true, "quietNotifications": true}}, &st)
 	if st.Mode != store.ModeGaming || st.Split.Mode != store.SplitInclude || st.KillSwitch {
 		t.Fatalf("gaming settings = %+v", st)
 	}
-	names := []string{}
-	for _, a := range st.Split.Apps {
-		names = append(names, a.Value)
-	}
-	if !strings.Contains(strings.Join(names, ","), "test.exe") || !strings.Contains(strings.Join(names, ","), "Discord.exe") {
-		t.Fatalf("gaming apps = %v", names)
+	if got := appNames(st.Split.Apps); got != "test.exe Discord.exe DiscordPTB.exe DiscordCanary.exe" {
+		t.Fatalf("gaming apps = %v", got)
 	}
 	if !h.core.backgroundPaused() {
 		t.Fatal("background work should pause in gaming mode while connected")
@@ -158,29 +154,10 @@ func TestGamesMonitorAndModes(t *testing.T) {
 	if st.Mode != store.ModeEveryday || st.Split.Mode != store.SplitOff || st.KillSwitch || !st.Split.BypassIranIPs || !st.Failover {
 		t.Fatalf("everyday settings = %+v", st)
 	}
-	// Programs picked from the installed list are routed too, with or
-	// without a game from the list.
-	picked := []map[string]string{
-		{"kind": "exe", "value": `C:\Games\My Game\game.exe`, "label": "My Game"},
-		{"kind": "exe", "value": `c:\games\my game\GAME.exe`},
-		{"kind": "bogus", "value": "x"},
-	}
-	h.call(t, "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": "testgame", "apps": picked, "includeDiscord": false}}, &st)
-	got := []string{}
-	for _, a := range st.Split.Apps {
-		got = append(got, a.Kind+"="+a.Value)
-	}
-	if strings.Join(got, " ") != `exe=C:\Games\My Game\game.exe name=test.exe` || len(st.Gaming.Apps) != 1 || st.Gaming.Apps[0].Label != "My Game" {
-		t.Fatalf("gaming apps = %v, saved %+v", got, st.Gaming.Apps)
-	}
-	h.call(t, "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"apps": picked[:1], "includeDiscord": true}}, &st)
-	if st.Split.Mode != store.SplitInclude || len(st.Split.Apps) != 1+len(Presets["discord"]) {
-		t.Fatalf("gaming with only a picked program = %+v", st.Split)
-	}
-	err := h.client.Call(context.Background(), "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": ""}}, nil)
+	err := h.client.Call(context.Background(), "mode.apply", map[string]any{"mode": "gaming", "gaming": map[string]any{"gameId": "nope"}}, nil)
 	var ie *ipc.Error
-	if err == nil || !asIPC(err, &ie) || ie.Code != "bad_request" {
-		t.Fatalf("gaming without a game: %v", err)
+	if err == nil || !asIPC(err, &ie) || ie.Code != "not_found" {
+		t.Fatalf("gaming with an unknown game: %v", err)
 	}
 	var rules []store.AppRule
 	h.call(t, "presets.get", map[string]string{"preset": "games"}, &rules)
