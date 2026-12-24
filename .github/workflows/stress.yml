@@ -1,6 +1,6 @@
 name: Stress
 
-# Temporary: looks for the silent end of the internal/service tests on Windows.
+# Temporary: looks for the heap corruption of the internal/service tests on Windows.
 on:
   push:
     branches: ["claude/project-thread-5sjjmg"]
@@ -12,52 +12,84 @@ env:
   GOTOOLCHAIN: auto
 
 jobs:
-  stress:
+  bind:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        # stock: as is. closesocket: the same order, closed as a socket.
+        # first: the socket goes before its queues. none: no binds at all.
+        variant: [stock, closesocket, first, none]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build
+      - name: Variant
+        shell: bash
         run: |
-          go test -c -o svc.test.exe ./internal/service
-          go test -c -o ovpn.test.exe ./internal/tunnel/ovpn
+          go mod download
+          cp -r "$(go list -m -f '{{.Dir}}' github.com/amnezia-vpn/amneziawg-go/v3 | tr '\\' /)" ../awg
+          chmod -R u+w ../awg
+          python - "${{ matrix.variant }}" <<'PY'
+          import sys
+          p = "../awg/conn/bind_windows.go"
+          s = open(p, encoding="utf-8").read().replace("\r\n", "\n")
+          old = """	bind.rx.CloseAndZero()
+          	bind.tx.CloseAndZero()
+          	if bind.sock != 0 {
+          		windows.CloseHandle(bind.sock)
+          		bind.sock = 0
+          	}
+          """.replace("          ", "")
+          assert s.count(old) == 1
+          v = sys.argv[1]
+          new = old
+          if v == "closesocket":
+              new = old.replace("CloseHandle", "Closesocket")
+          if v == "first":
+              q = "\tbind.rx.CloseAndZero()\n\tbind.tx.CloseAndZero()\n"
+              new = old.replace("CloseHandle", "Closesocket").replace(q, "") + q
+          open(p, "w", encoding="utf-8", newline="\n").write(s.replace(old, new))
+          PY
+          go mod edit -replace github.com/amnezia-vpn/amneziawg-go/v3=../awg
+          grep -n "func (bind \*afWinRingBind) CloseAndZero" -A 10 ../awg/conn/bind_windows.go
+          go build -o riostress.exe ./tools/riostress
       - name: Repeat
+        run: .\riostress.exe ${{ matrix.variant }} 5
+
+  debugger:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          go test -c -o svc.test.exe ./internal/service
+          go build -o riostress.exe ./tools/riostress
+      - name: With page heap and a debugger
         shell: pwsh
         run: |
-          # As in CI, other packages run at the same time.
-          $bad = 0
-          $end = (Get-Date).AddMinutes(10)
-          $jobs = 1..2 | ForEach-Object {
-            Start-Job -ArgumentList $_, $PWD.Path, $end -ScriptBlock {
-              param($n, $dir, $end)
-              Set-Location "$dir\internal\tunnel\ovpn"
-              while ((Get-Date) -lt $end) {
-                & "$dir\ovpn.test.exe" "-test.count=1" *> "$dir\ovpn-$n.txt"
-                if ($LASTEXITCODE -ne 0) { "ovpn exit 0x{0:x8}" -f $LASTEXITCODE; Get-Content "$dir\ovpn-$n.txt" -Tail 30 }
-              }
-            }
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (-not (Test-Path $cdb)) { throw "no cdb" }
+          $env:_NT_SYMBOL_PATH = "srv*C:\sym*https://msdl.microsoft.com/download/symbols"
+          foreach ($f in "svc.test.exe", "riostress.exe") {
+            $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$f"
+            New-Item -Force $k | Out-Null
+            Set-ItemProperty $k GlobalFlag 0x02000000 -Type DWord
+            Set-ItemProperty $k PageHeapFlags 3 -Type DWord
           }
-          Push-Location internal\service
+          $c = "g; .echo === STOPPED; .lastevent; r; kb 40; .echo === ALL; ~*kb 12; q"
+          "== riostress"
+          & $cdb -G -c $c .\riostress.exe child stock | Select-Object -Last 160
+          $root = $PWD.Path
+          Set-Location internal\service
+          $end = (Get-Date).AddMinutes(9)
           for ($i = 1; (Get-Date) -lt $end; $i++) {
-            $env:GOTRACEBACK = "all"
-            & ..\..\svc.test.exe "-test.v" "-test.count=1" *> out.txt
-            $code = $LASTEXITCODE
-            if ($code -ne 0) {
-              $bad++
-              "run ${i}: exit 0x{0:x8} ($code)" -f $code
-              Select-String -Path out.txt -Pattern "--- FAIL|panic|fatal error|Exception" | Select-Object -First 20 | Out-Host
-              Get-Content out.txt -Tail 40
-            }
+            $out = & $cdb -G -c $c "$root\svc.test.exe" "-test.v" "-test.count=1" "-test.run=TestOpenVPNProfiles|TestGamesMonitor|TestFailoverPicks"
+            if ($out -match "=== STOPPED") { "== service, run $i"; $out | Select-Object -Last 160; break }
+            "run ${i}: ended by itself"
           }
-          Pop-Location
-          "runs: $($i - 1), failed: $bad"
-          $jobs | Wait-Job | Receive-Job
-          Get-WinEvent -FilterHashtable @{LogName="Application"; ProviderName="Application Error","Windows Error Reporting"} -MaxEvents 10 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
-          if ($bad) { exit 1 }
