@@ -60,43 +60,43 @@ jobs:
       - name: Repeat
         run: .\riostress.exe ${{ matrix.variant }} 5
 
-  debugger:
+  versions:
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        go: [go1.26.12, go1.27.5]
+        part: [1, 2, 3, 4]
+    env:
+      GOTOOLCHAIN: ${{ matrix.go }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -c -o svc.test.exe ./internal/service
-      - name: With a debugger (page heap in the odd parts)
+      - run: |
+          go version
+          go test -c -o svc.test.exe ./internal/service
+      - name: Repeat
         shell: pwsh
         run: |
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          $env:_NT_SYMBOL_PATH = "srv*C:\sym*https://msdl.microsoft.com/download/symbols"
-          if (${{ matrix.part }} % 2) {
-            $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\svc.test.exe"
-            New-Item -Force $k | Out-Null
-            Set-ItemProperty $k GlobalFlag 0x02000000 -Type DWord
-            Set-ItemProperty $k PageHeapFlags 3 -Type DWord
-          }
-          Set-Content C:\cmds.txt "g`n.echo STOPPED-HERE`n.lastevent`nr`nkb 40`n!heap -s`n.echo ALL-THREADS`n~*kb 14`nq"
-          $jobs = 1..3 | ForEach-Object {
-            Start-Job -ArgumentList $_, $cdb, $PWD.Path -ScriptBlock {
-              param($n, $cdb, $root)
+          $jobs = 1..4 | ForEach-Object {
+            Start-Job -ArgumentList $_, $PWD.Path -ScriptBlock {
+              param($n, $root)
               Set-Location "$root\internal\service"
               $end = (Get-Date).AddMinutes(8)
-              for ($i = 1; (Get-Date) -lt $end; $i++) {
-                $out = & $cdb -G -cf C:\cmds.txt "$root\svc.test.exe" "-test.v" "-test.count=1" "-test.run=TestOpenVPNProfiles|TestFailoverPicks|TestDownloads"
-                if (($out | Select-String "Last event:") -and -not ($out | Select-String "Last event:.*Exit process")) {
-                  "== $n run $i"; $out | Select-Object -Skip 40; return
+              $runs = 0; $bad = 0
+              while ((Get-Date) -lt $end) {
+                & "$root\svc.test.exe" "-test.v" "-test.count=1" "-test.run=TestOpenVPNProfiles|TestFailoverPicks" *> "$root\out-$n.txt"
+                $runs++
+                if ($LASTEXITCODE -ne 0) {
+                  $bad++
+                  "{0} run {1}: exit 0x{2:x8}" -f $n, $runs, $LASTEXITCODE
+                  Get-Content "$root\out-$n.txt" -Tail 25
                 }
               }
-              "== $n clean after $($i - 1) runs"
+              "RESULT ${{ matrix.go }}: runs $runs, failed $bad"
             }
           }
           $jobs | Wait-Job | Receive-Job
