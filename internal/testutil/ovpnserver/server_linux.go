@@ -68,6 +68,24 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// claimNetwork picks the third number of the server's addresses. Tests run
+// side by side, in several processes too, and two servers with one address
+// take each other's clients. An abstract socket marks a number as taken for
+// as long as the test runs.
+func claimNetwork(t testing.TB) int {
+	t.Helper()
+	for range 1000 {
+		n, _ := rand.Int(rand.Reader, big.NewInt(240))
+		octet := int(n.Int64()) + 10
+		if l, err := net.Listen("unix", fmt.Sprintf("@wgc-ovpnserver-%d", octet)); err == nil {
+			t.Cleanup(func() { l.Close() })
+			return octet
+		}
+	}
+	t.Fatal("no free test network")
+	return 0
+}
+
 // Start runs a server; the test is skipped when the machine cannot (not
 // root, no openvpn or iproute2).
 func Start(t testing.TB, o Options) *Server {
@@ -89,8 +107,7 @@ func Start(t testing.TB, o Options) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, _ := rand.Int(rand.Reader, big.NewInt(240))
-	octet := int(n.Int64()) + 10
+	octet := claimNetwork(t)
 	id := randHex(3)
 	s := &Server{
 		PKI:      pki,

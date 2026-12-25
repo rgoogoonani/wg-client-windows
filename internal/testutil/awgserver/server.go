@@ -88,9 +88,20 @@ func Start(listenIP string, obf Obfuscation, allowedIPs string) (*Server, error)
 		dev.Close()
 		return nil, err
 	}
-	if err := dev.Up(); err != nil {
-		dev.Close()
-		return nil, err
+	// Someone else may have taken the port meanwhile. Then the sockets do
+	// not open, and the next try gets any free port.
+	if dev.Up() != nil {
+		if err := dev.Up(); err != nil {
+			dev.Close()
+			return nil, err
+		}
+	}
+	if conf, err := dev.IpcGet(); err == nil {
+		for line := range strings.Lines(conf) {
+			if v, ok := strings.CutPrefix(line, "listen_port="); ok {
+				fmt.Sscan(v, &port)
+			}
+		}
 	}
 	ep, err := netip.ParseAddrPort(net.JoinHostPort(listenIP, fmt.Sprint(port)))
 	if err != nil {

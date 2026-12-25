@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
+	"github.com/amnezia-vpn/amneziawg-go/v3/conn/winrio"
 	"golang.org/x/sys/windows"
 )
 
@@ -14,7 +15,12 @@ import (
 // AmneziaWG handshake with its junk packets causes that many in seconds.
 type steady struct{ conn.Bind }
 
-func newBind() conn.Bind { return steady{conn.NewDefaultBind()} }
+func newBind() conn.Bind {
+	if !winrio.Initialize() {
+		return steady{conn.NewStdNetBind()}
+	}
+	return steady{new(ringBind)}
+}
 
 func (s steady) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	fns, port, err := s.Bind.Open(port)
