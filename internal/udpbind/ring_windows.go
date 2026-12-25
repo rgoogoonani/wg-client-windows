@@ -36,8 +36,8 @@ const (
 	packetsPerRing = 1024
 	bytesPerPacket = 2048 - 32
 	receiveSpins   = 15
-	// drainTime is how long Windows gets to hand back the requests of a
-	// closed socket.
+	// drainTime is how long Windows gets to hand back the requests of
+	// closed sockets.
 	drainTime = 2 * time.Second
 )
 
@@ -47,7 +47,7 @@ type ringPacket struct {
 }
 
 type ringBuffer struct {
-	packets    uintptr
+	packets    *[packetsPerRing]ringPacket // from Windows, not Go's memory
 	head, tail uint32
 	id         winrio.BufferId
 	iocp       windows.Handle
@@ -57,14 +57,15 @@ type ringBuffer struct {
 	overlapped windows.Overlapped
 }
 
-func (rb *ringBuffer) push() *ringPacket {
+// push takes the next free packet of the ring and returns its number.
+func (rb *ringBuffer) push() uint32 {
 	if rb.isFull {
 		panic("ring is full")
 	}
-	ret := (*ringPacket)(unsafe.Pointer(rb.packets + (uintptr(rb.tail%packetsPerRing) * unsafe.Sizeof(ringPacket{}))))
+	i := rb.tail % packetsPerRing
 	rb.tail++
 	rb.isFull = rb.tail%packetsPerRing == rb.head%packetsPerRing
-	return ret
+	return i
 }
 
 // unpush takes back the last push: Windows did not accept the request.
@@ -81,14 +82,31 @@ func (rb *ringBuffer) release(count uint32) {
 	rb.isFull = false
 }
 
+// buffers tells Windows where the data and the address of a packet are.
+func (rb *ringBuffer) buffers(i uint32, length int) (data, addr *winrio.Buffer) {
+	var p ringPacket
+	start := uintptr(i) * unsafe.Sizeof(p)
+	data = &winrio.Buffer{
+		Id:     rb.id,
+		Offset: uint32(start + unsafe.Offsetof(p.data)),
+		Length: uint32(length),
+	}
+	addr = &winrio.Buffer{
+		Id:     rb.id,
+		Offset: uint32(start + unsafe.Offsetof(p.addr)),
+		Length: uint32(unsafe.Sizeof(p.addr)),
+	}
+	return data, addr
+}
+
 func (rb *ringBuffer) open() error {
-	var err error
-	packetsLen := unsafe.Sizeof(ringPacket{}) * packetsPerRing
-	rb.packets, err = windows.VirtualAlloc(0, packetsLen, windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
+	const size = unsafe.Sizeof([packetsPerRing]ringPacket{})
+	mem, err := windows.VirtualAlloc(0, size, windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
 	if err != nil {
 		return err
 	}
-	rb.id, err = winrio.RegisterPointer(unsafe.Pointer(rb.packets), uint32(packetsLen))
+	rb.packets = *(**[packetsPerRing]ringPacket)(unsafe.Pointer(&mem))
+	rb.id, err = winrio.RegisterPointer(unsafe.Pointer(rb.packets), uint32(size))
 	if err != nil {
 		return err
 	}
@@ -102,17 +120,17 @@ func (rb *ringBuffer) open() error {
 
 // drain collects the requests Windows still held when the socket was closed.
 // Nothing writes to the ring and its queue after that.
-func (rb *ringBuffer) drain() bool {
+func (rb *ringBuffer) drain(deadline time.Time) bool {
 	if rb.cq == 0 {
 		return true
 	}
 	var results [packetsPerRing]winrio.Result
-	for start := time.Now(); rb.head != rb.tail; {
+	for rb.head != rb.tail {
 		if n := winrio.DequeueCompletion(rb.cq, results[:]); n > 0 {
 			rb.release(n)
 			continue
 		}
-		if time.Since(start) > drainTime {
+		if time.Now().After(deadline) {
 			return false
 		}
 		time.Sleep(time.Millisecond)
@@ -125,16 +143,16 @@ func (rb *ringBuffer) drain() bool {
 var abandoned atomic.Int32
 
 // close frees the ring. The socket must be closed already.
-func (rb *ringBuffer) close() {
-	if rb.drain() {
+func (rb *ringBuffer) close(deadline time.Time) {
+	if rb.drain(deadline) {
 		if rb.cq != 0 {
 			winrio.CloseCompletionQueue(rb.cq)
 		}
 		if rb.id != 0 {
 			winrio.DeregisterBuffer(rb.id)
 		}
-		if rb.packets != 0 {
-			windows.VirtualFree(rb.packets, 0, windows.MEM_RELEASE)
+		if rb.packets != nil {
+			windows.VirtualFree(uintptr(unsafe.Pointer(rb.packets)), 0, windows.MEM_RELEASE)
 		}
 	} else {
 		abandoned.Add(1) // losing this memory beats freeing it too early
@@ -142,7 +160,7 @@ func (rb *ringBuffer) close() {
 	if rb.iocp != 0 {
 		windows.CloseHandle(rb.iocp)
 	}
-	rb.packets, rb.id, rb.iocp, rb.cq = 0, 0, 0, 0
+	rb.packets, rb.id, rb.iocp, rb.cq = nil, 0, 0, 0
 	rb.head, rb.tail, rb.isFull = 0, 0, false
 }
 
@@ -178,32 +196,12 @@ func (s *ringSocket) open(family int32, sa windows.Sockaddr) (windows.Sockaddr, 
 	return windows.Getsockname(s.sock)
 }
 
-// close ends the socket first, so that Windows gives up its requests, and
-// then frees the rings. See the top of this file.
-func (s *ringSocket) close() {
-	if s.sock != 0 {
-		windows.Closesocket(s.sock)
-	}
-	s.rx.close()
-	s.tx.close()
-	s.sock, s.rq, s.blackhole = 0, 0, false
-}
-
 func (s *ringSocket) insertReceiveRequest() error {
-	packet := s.rx.push()
-	dataBuffer := &winrio.Buffer{
-		Id:     s.rx.id,
-		Offset: uint32(uintptr(unsafe.Pointer(&packet.data[0])) - s.rx.packets),
-		Length: uint32(len(packet.data)),
-	}
-	addressBuffer := &winrio.Buffer{
-		Id:     s.rx.id,
-		Offset: uint32(uintptr(unsafe.Pointer(&packet.addr)) - s.rx.packets),
-		Length: uint32(unsafe.Sizeof(packet.addr)),
-	}
+	i := s.rx.push()
+	data, addr := s.rx.buffers(i, bytesPerPacket)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := winrio.ReceiveEx(s.rq, dataBuffer, 1, nil, addressBuffer, nil, nil, 0, uintptr(unsafe.Pointer(packet)))
+	err := winrio.ReceiveEx(s.rq, data, 1, nil, addr, nil, nil, 0, uintptr(i))
 	if err != nil {
 		s.rx.unpush()
 	}
@@ -271,7 +269,7 @@ retry:
 	if results[0].Status != 0 {
 		return 0, nil, windows.Errno(results[0].Status)
 	}
-	packet := (*ringPacket)(unsafe.Pointer(uintptr(results[0].RequestContext)))
+	packet := &s.rx.packets[results[0].RequestContext]
 	ep := packet.addr
 	n := copy(buf, packet.data[:results[0].BytesTransferred])
 	return n, &ep, nil
@@ -309,22 +307,12 @@ func (s *ringSocket) send(buf []byte, ep *conn.WinRingEndpoint, isOpen *atomic.U
 		}
 	}
 	s.tx.release(count)
-	packet := s.tx.push()
-	packet.addr = *ep
-	copy(packet.data[:], buf)
-	dataBuffer := &winrio.Buffer{
-		Id:     s.tx.id,
-		Offset: uint32(uintptr(unsafe.Pointer(&packet.data[0])) - s.tx.packets),
-		Length: uint32(len(buf)),
-	}
-	addressBuffer := &winrio.Buffer{
-		Id:     s.tx.id,
-		Offset: uint32(uintptr(unsafe.Pointer(&packet.addr)) - s.tx.packets),
-		Length: uint32(unsafe.Sizeof(packet.addr)),
-	}
+	i := s.tx.push()
+	s.tx.packets[i].addr = *ep
+	data, addr := s.tx.buffers(i, copy(s.tx.packets[i].data[:], buf))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := winrio.SendEx(s.rq, dataBuffer, 1, nil, addressBuffer, nil, nil, 0, 0)
+	err := winrio.SendEx(s.rq, data, 1, nil, addr, nil, nil, 0, 0)
 	if err != nil {
 		s.tx.unpush()
 	}
@@ -347,10 +335,22 @@ func (*ringBind) ParseEndpoint(s string) (conn.Endpoint, error) {
 	return (*conn.WinRingBind)(nil).ParseEndpoint(s)
 }
 
+// closeSockets ends the sockets first, so that Windows gives up its requests,
+// and then frees the rings. See the top of this file.
 func (bind *ringBind) closeSockets() {
 	bind.isOpen.Store(0)
-	bind.v4.close()
-	bind.v6.close()
+	sockets := []*ringSocket{&bind.v4, &bind.v6}
+	for _, s := range sockets {
+		if s.sock != 0 {
+			windows.Closesocket(s.sock)
+		}
+	}
+	deadline := time.Now().Add(drainTime)
+	for _, s := range sockets {
+		s.rx.close(deadline)
+		s.tx.close(deadline)
+		s.sock, s.rq, s.blackhole = 0, 0, false
+	}
 }
 
 func (bind *ringBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
